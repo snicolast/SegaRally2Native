@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[47] 1 December 2026
+- Ray tracing: available again on NVIDIA RTX 20 and AMD RX 6000 cards.
+
 [46] 28 November 2026
 - Widescreen: cars and scenery now keep the arcade cabinet's proportions (about 3% wider than before).
 
