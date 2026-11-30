@@ -384,17 +384,15 @@ bool VkPresenter::init(const char* title, int width, int height, bool with_ngx) 
             found += !strcmp(a.extensionName, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) ||
                      !strcmp(a.extensionName, VK_KHR_RAY_QUERY_EXTENSION_NAME) ||
                      !strcmp(a.extensionName, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
-        // Ray tracing is offered only where it can keep up. Left out:
-        // - NVIDIA before Ampere (RTX 30): the GTX 10 and 16 cards have no RT
-        //   cores, yet their driver may offer ray queries traced on the
-        //   shaders, far too slow for this (GitHub issue #142: a GTX 1080 at
-        //   15-20 fps), and the RTX 20's were a first try. By PCI id: Ampere
-        //   starts at 0x2200 (the GA100 below it, 0x20B0-0x20FF, has no RT cores).
-        // - AMD RX 6000 (RDNA2, PCI ids 0x73A0-0x743F): ray tracing about as
-        //   slow as an RTX 20's.
+        // Ray tracing is offered only on GPUs with ray tracing hardware. Left out:
+        // - NVIDIA GTX 10 and 16: no RT cores, yet their driver may offer ray
+        //   queries traced on the shaders, far too slow for this (GitHub issue
+        //   #142: a GTX 1080 at 15-20 fps). Below Ampere (PCI id 0x2200) only
+        //   the cards named RTX (RTX 20, TITAN RTX, Quadro RTX) keep it.
         // - Integrated GPUs (the Steam Deck's, Radeon 680M/780M, Intel's):
         //   their drivers may offer ray queries, far too slow with the
         //   traced shadows, occlusion and bounced light all on.
+        // (RTX 20 and RX 6000 were left out for a while too, issues #184, #202, #208.)
         // SR2_RT_ANY_GPU=1: offered on any GPU whose driver has ray queries
         VkPhysicalDeviceProperties p;
         vkGetPhysicalDeviceProperties(gpu_, &p);
@@ -402,10 +400,8 @@ bool VkPresenter::init(const char* title, int width, int height, bool with_ngx) 
         const char* too_weak = nullptr;
         if (p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)
             too_weak = "an integrated GPU";
-        else if (p.vendorID == 0x10DE && p.deviceID < 0x2200)
-            too_weak = "older than an RTX 30";
-        else if (p.vendorID == 0x1002 && p.deviceID >= 0x73A0 && p.deviceID <= 0x743F)
-            too_weak = "an RX 6000";
+        else if (p.vendorID == 0x10DE && p.deviceID < 0x2200 && !strstr(p.deviceName, "RTX"))
+            too_weak = "a GTX (no RT cores)";
         if (any_gpu) too_weak = nullptr;
         if (found == 3 && too_weak)
             printf("[vulkan] ray tracing left off: %s is %s (SR2_RT_ANY_GPU=1 to try it)\n", p.deviceName, too_weak);

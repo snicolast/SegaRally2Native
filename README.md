@@ -50,7 +50,7 @@
 
 You need Windows 10/11 (64-bit) and a GPU with a Vulkan 1.3 driver (most from 2016 on).
 
-- Ray tracing: NVIDIA RTX 30 / AMD RX 7000 or newer (no integrated GPUs).
+- Ray tracing: NVIDIA RTX 20 / AMD RX 6000 or newer (no integrated GPUs).
 - DLAA / DLSS: NVIDIA RTX.
 - On other cards those options switch off; the rest is the same.
 
