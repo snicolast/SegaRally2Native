@@ -36,6 +36,10 @@ extern uint64_t g_diff_frame;
 
 // Devices shared with the window thread
 extern Eeprom93C46 g_eeprom;
+// Backup RAM (the records): save/backup.bin, loaded before the game thread
+// starts on a normal launch (app.cpp); backup_ram_save() at exit
+void backup_ram_load(const std::string& path);
+void backup_ram_save();
 extern SoundBoard g_sound;
 extern AudioOut g_audio;
 extern AutoInput g_auto;

@@ -179,6 +179,13 @@ So, for achievements:
 
 ## Records and the name
 
+The records live in the board's backup RAM at 0xFE0C0000 (16-bit values at a
+4-byte stride, a second copy at 0xFE0D0000). At power on fn_00076E14 reads it
+into RAM from 0x4B2180, the copy the game works on, and fn_0007746C writes
+it back. The port keeps those 128 KB in save/backup.bin (runtime.cpp,
+backup_ram_*), so the records outlive the program as they outlived a power
+cut on the board.
+
 fn_0002BD60 puts a finished game into the records (the game's backup RAM
 block 0x4B2208..0x4B3D1C, per its own `bkram` debug lines):
 

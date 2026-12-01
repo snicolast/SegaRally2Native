@@ -486,7 +486,10 @@ int main(int argc, char** argv) {
         printf("Snapshot %s (frame %llu)\n", g_opt.replay.c_str(), (unsigned long long)g_video_frame);
     } else {
         // Records and achievements: real games only, never the scripted or cheated test runs
-        if (g_opt.menu && g_auto.events.empty() && !stats_test) stats_init();
+        if (g_opt.menu && g_auto.events.empty() && !stats_test) {
+            stats_init();
+            backup_ram_load("save/backup.bin");   // the game's own records (RANKING, TOP 3)
+        }
         g_audio.start();
         // the menu instead of the attract (runtime.cpp); ARCADE ORIGINAL: the game as it is, from its SEGA logo
         g_hold = g_opt.menu && !g_opt.arcade;
@@ -2093,6 +2096,7 @@ int main(int argc, char** argv) {
     if (g_opt.replay.empty())
         for (int i = 0; i < 100 && !g_parked; i++) Sleep(10);   // a frame takes ~17 ms; 1 s is plenty
     g_audio.stop();
+    backup_ram_save();
     stats_save();
     fflush(stdout);
     ui.shutdown();
