@@ -345,12 +345,36 @@ static uint8_t security_read(uint32_t a) {
 // save/backup.bin from one launch to the next: loaded before the game starts,
 // written once the game has left it alone for a second (or after a minute of
 // writes) and at exit, from the disk writer's thread
-namespace {
 constexpr uint32_t BACKUP_BASE = 0xF00C0000, BACKUP_SIZE = 0x20000;
 std::string g_backup_path;          // empty: not kept (test runs, --replay)
 std::atomic<bool> g_backup_dirty{false};
 uint64_t g_backup_last_write = 0, g_backup_first_write = 0;   // frames, game thread
-}  // namespace
+
+void backup_ram_write() {
+    g_backup_dirty = false;
+    std::string data(BACKUP_SIZE, '\0');
+    for (uint32_t off = 0; off < BACKUP_SIZE; off += 0x10000) {
+        auto it = g_dev.find((BACKUP_BASE + off) >> 16);
+        if (it != g_dev.end()) memcpy(&data[off], it->second.data(), 0x10000);
+    }
+    disk_replace(g_backup_path, std::move(data));
+}
+
+// Game thread, every vblank
+void backup_ram_frame() {
+    if (g_backup_dirty && (g_frame - g_backup_last_write >= 60 || g_frame - g_backup_first_write >= 3600))
+        backup_ram_write();
+}
+
+// Every byte the game writes to a device (dev_write8)
+void backup_ram_wrote(uint32_t a) {
+    if (a - BACKUP_BASE >= BACKUP_SIZE || g_backup_path.empty()) return;
+    if (!g_backup_dirty) g_backup_first_write = g_frame;
+    g_backup_last_write = g_frame;
+    g_backup_dirty = true;
+}
+
+}  // namespace (backup_ram_load and backup_ram_save are called from app.cpp)
 
 void backup_ram_load(const std::string& path) {
     g_backup_path = path;
@@ -367,33 +391,12 @@ void backup_ram_load(const std::string& path) {
     printf("[backup] records loaded from %s\n", path.c_str());
 }
 
-static void backup_ram_write() {
-    g_backup_dirty = false;
-    std::string data(BACKUP_SIZE, '\0');
-    for (uint32_t off = 0; off < BACKUP_SIZE; off += 0x10000) {
-        auto it = g_dev.find((BACKUP_BASE + off) >> 16);
-        if (it != g_dev.end()) memcpy(&data[off], it->second.data(), 0x10000);
-    }
-    disk_replace(g_backup_path, std::move(data));
-}
-
-// Game thread, every vblank
-static void backup_ram_frame() {
-    if (g_backup_dirty && (g_frame - g_backup_last_write >= 60 || g_frame - g_backup_first_write >= 3600))
-        backup_ram_write();
-}
-
 // At exit, with the game thread parked (or from the game thread itself)
 void backup_ram_save() {
     if (g_backup_dirty && !g_backup_path.empty()) backup_ram_write();
 }
 
-static void backup_ram_wrote(uint32_t a) {
-    if (a - BACKUP_BASE >= BACKUP_SIZE || g_backup_path.empty()) return;
-    if (!g_backup_dirty) g_backup_first_write = g_frame;
-    g_backup_last_write = g_frame;
-    g_backup_dirty = true;
-}
+namespace {
 
 uint8_t dev_read8(uint32_t a) {
     a = io_addr(a);
