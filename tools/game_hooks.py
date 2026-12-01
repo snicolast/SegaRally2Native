@@ -146,3 +146,17 @@ _set([0x47A50], ["cmps(c, 1, sr2_car_goes_right(c.r[11], c.r[10]), 0);"])
 # NAME ENTRY backdrop still there). After lis r9, 0x4B (0x45228) the mask is
 # filled back with A everywhere, as 0x41CB4 does
 _set([0x45228], ["c.r[9] = 0x004B0000;", "sr2_start_mask();"])
+
+# The arcade's timer features (docs/game_ram.md, "Timer features"): once the
+# board had run 100 games (count 0x4B21C0, now kept in save/backup.bin),
+# 0x4BE60 set "Timer Start" (bit 0x40 of 0x4A9D18) and dated it; 30 days on
+# it opened the hidden "Use Command" (0x4BCF0, the hidden cars) and the "Mini
+# Game" (0x4BDA8), 120 days on the "Disp Command" (0x4BC38). The hidden cars
+# are in SELECT CAR from the start already, and the timer would open the
+# arcade's own hidden view over them: it never starts (cmpwi r0, 0x63 in
+# 0x4BE60 made false), while the Mini Game, the cones of RIVIERA, is there
+# from the start: its answer (r3) taken as yes where the game asks it (the
+# cmpwi cr1, r3, 0 after each call): 0x3F62C enables it for the race,
+# 0x4D46C and 0x4D870 print it in the debug text
+_set([0x4BF00], ["cmps(c, 1, int32_t(c.r[0]), sr2_timer_games());"])
+_set([0x3F650, 0x4D5A0, 0x4D8A4], ["c.r[3] = sr2_mini_game(c.r[3]);", "cmps(c, 1, int32_t(c.r[3]), 0);"])
