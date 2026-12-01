@@ -901,6 +901,15 @@ int main(int argc, char** argv) {
                 return n;
             };
             bool race_hud = lit_at(16, 120, 18, 30) > 150 && lit_at(370, 480, 18, 30) > 150;
+            // The alternate race HUD (VIEW held while the stage loads): POSITION,
+            // TOTAL TIME and LAP TIME in one column at the top left, nothing at
+            // the top right or in the middle, and the time left over PASSING /
+            // DIFFERENCE at the bottom right (their first letters, left of where
+            // the standard HUD's car name starts). Its groups go to the corners
+            // through the same splits
+            race_hud = race_hud || (lit_at(16, 120, 18, 30) > 150 && lit_at(16, 120, 40, 50) > 150 &&
+                                    lit_at(370, 480, 18, 30) < 20 && lit_at(150, 350, 0, 60) < 20 &&
+                                    lit_at(356, 389, 350, 368) > 150);
             // Its labels as high-resolution text (the text cells), which the
             // stage's START!! card does not have: with no game world in the
             // scene, the moment before the race appears
