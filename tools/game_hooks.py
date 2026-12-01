@@ -154,9 +154,5 @@ _set([0x45228], ["c.r[9] = 0x004B0000;", "sr2_start_mask();"])
 # Game" (0x4BDA8), 120 days on the "Disp Command" (0x4BC38). The hidden cars
 # are in SELECT CAR from the start already, and the timer would open the
 # arcade's own hidden view over them: it never starts (cmpwi r0, 0x63 in
-# 0x4BE60 made false), while the Mini Game, the cones of RIVIERA, is there
-# from the start: its answer (r3) taken as yes where the game asks it (the
-# cmpwi cr1, r3, 0 after each call): 0x3F62C enables it for the race,
-# 0x4D46C and 0x4D870 print it in the debug text
+# 0x4BE60 made false)
 _set([0x4BF00], ["cmps(c, 1, int32_t(c.r[0]), sr2_timer_games());"])
-_set([0x3F650, 0x4D5A0, 0x4D8A4], ["c.r[3] = sr2_mini_game(c.r[3]);", "cmps(c, 1, int32_t(c.r[3]), 0);"])

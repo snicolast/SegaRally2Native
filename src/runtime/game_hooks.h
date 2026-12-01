@@ -40,8 +40,6 @@ int sr2_select_car_at(int place);
 int sr2_select_place_of(int car);
 int sr2_select_band_centre(int place);
 
-// The arcade's timer features (game_hooks.cpp): the count of games the timer
-// waits for (never reached), and the Mini Game's answer (the RIVIERA cones:
-// always available)
+// The arcade's timer features (game_hooks.cpp): the count of games its timer
+// waits for, never reached
 int32_t sr2_timer_games();
-uint32_t sr2_mini_game(uint32_t r3);

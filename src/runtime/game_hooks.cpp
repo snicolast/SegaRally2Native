@@ -418,11 +418,3 @@ int sr2_select_band_centre(int place) {
 int32_t sr2_timer_games() {
     return INT32_MAX;
 }
-
-// The Mini Game: on RIVIERA (course id 4), knock down the two cones and a gap
-// opens in the wall on the next lap (0x3F62C sets +0x6B8 of the game at
-// 0x22CF14; its record is kept in the backup RAM at 0x4B3D1C). Always
-// available, as on a board past its 100 games and 30 days
-uint32_t sr2_mini_game(uint32_t) {
-    return 1;
-}
