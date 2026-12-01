@@ -97,6 +97,14 @@ _set([0x3E85C], ["c.r[3] = sr2_course_sound(c.r[9] + c.r[0]);"])       # lwzx r3
 # (0x5D888, lfs f0 of 0xF54DC). Both take the option (game_hooks.cpp)
 _set([0x5D7EC, 0x5D96C], ["c.f[0].d = sr2_object_distance();"])
 
+# The Mini Game (docs/game_ram.md): on RIVIERA, knock down the two cones and a
+# gap opens in the wall on the next lap. The arcade only had it 30 days after
+# the board's 100th game (0x4BDA8, the timer features), which never came in
+# the port: its answer (r3) taken as yes where the game asks it (the cmpwi
+# cr1, r3, 0 after each call): 0x3F62C enables it for the race, 0x4D46C and
+# 0x4D870 print it in the debug text
+_set([0x3F650, 0x4D5A0, 0x4D8A4], ["c.r[3] = sr2_mini_game(c.r[3]);", "cmps(c, 1, int32_t(c.r[3]), 0);"])
+
 # SELECT CAR with all eight cars: the ROM's six in their V and the two hidden
 # ones (6 Toyota Celica, 7 Lancia Delta), which the arcade kept to one side of
 # the same scene (x -7 / -9) and slid the camera over to with VIEW CHANGE +

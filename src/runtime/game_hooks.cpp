@@ -298,6 +298,15 @@ double sr2_object_distance() {
     return double(std::clamp(g_opt.object_distance, 100, 400));
 }
 
+// ---- The Mini Game ---------------------------------------------------------
+// On RIVIERA (course id 4), knock down the two cones and a gap opens in the
+// wall on the next lap (0x3F62C sets +0x6B8 of the game at 0x22CF14; its
+// record is kept in the backup RAM at 0x4B3D1C). The arcade only had it 30
+// days after the board's 100th game (0x4BDA8): always available here
+uint32_t sr2_mini_game(uint32_t) {
+    return 1;
+}
+
 // ---- SELECT CAR with all eight cars ----------------------------------------
 // SELECT CAR's scene (set up by 0x3C10) has eight cars: the six in a V
 // opening towards the camera, three a side, and the two hidden ones, the

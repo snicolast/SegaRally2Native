@@ -25,6 +25,9 @@ void sr2_start_mask();                                                // START!!
 // the course's placed objects are put in the scene (the ROM's 100.0 at 0xF54D0)
 double sr2_object_distance();
 
+// The Mini Game (game_hooks.cpp): the RIVIERA cones, always available
+uint32_t sr2_mini_game(uint32_t r3);
+
 // SELECT CAR with all eight cars (game_hooks.cpp): the six and the hidden
 // pair (6 Toyota Celica, 7 Lancia Delta) in one V, picked by the wheel among
 // eight bands. Off (--no-hidden-cars): the arcade's six
