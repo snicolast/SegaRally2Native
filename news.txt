@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[49] 2 December 2026
+- HD HUD: in 2nd place the race position no longer shows "1st", and 1st place now uses the HD "1st".
+
 [48] 2 December 2026
 - Records: RANKING tables, TOP 3 and best laps should now be kept after closing the game.
 - RIVIERA: the cone Mini Game should now be available from the start (knock down both cones to open a gap in the wall on the next lap).
