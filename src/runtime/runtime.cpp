@@ -978,6 +978,8 @@ void video_snapshot() {
 
 double g_wait_seconds = 0;   // time spent waiting since the last frame event (game thread only)
 
+}  // namespace
+
 // SYNC TO MONITOR (runtime.h): the refreshes app.cpp counts, and the next one
 // the game waits for while g_sync_monitor is set
 std::atomic<bool> g_sync_monitor{false};
@@ -992,6 +994,8 @@ void game_refresh_tick() {
     }
     g_refresh_cv.notify_one();
 }
+
+namespace {
 
 // Keeps the game at the original speed (vblank at FRAME_HZ); with SYNC TO
 // MONITOR, one frame per refresh of the monitor instead
