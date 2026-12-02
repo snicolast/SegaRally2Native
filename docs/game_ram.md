@@ -179,6 +179,13 @@ So, for achievements:
 
 ## Records and the name
 
+The records live in the board's backup RAM at 0xFE0C0000 (16-bit values at a
+4-byte stride, a second copy at 0xFE0D0000). At power on fn_00076E14 reads it
+into RAM from 0x4B2180, the copy the game works on, and fn_0007746C writes
+it back. The port keeps those 128 KB in save/backup.bin (runtime.cpp,
+backup_ram_*), so the records outlive the program as they outlived a power
+cut on the board.
+
 fn_0002BD60 puts a finished game into the records (the game's backup RAM
 block 0x4B2208..0x4B3D1C, per its own `bkram` debug lines):
 
@@ -203,6 +210,25 @@ game's settings, need an input this script never gave, or belong to the link
 record" without it: rankingRank 0x22D608 >= 0 read once the phase leaves 1
 after a finished game (it is -1 after a time up), or a change in the
 0x4B2210 table.
+
+## Timer features
+
+The debug text "--- Timer Feature ---" (fn_0004D46C) lists them. 0x4BE60, at
+power on: with "Num of games" (0x4B21C0, backup RAM) above 99 it sets "Timer
+Start" (bit 0x40 of the operator settings word 0x4A9D18) and dates it
+(0x1D13DC); fn_0004BADC gives the hours since that date. Then:
+
+- "Use Command" (fn_0004BCF0): Timer Start and more than 719 hours (30 days):
+  VIEW CHANGE + HAND BRAKE on SELECT CAR slides to the hidden pair.
+- "Disp Command" (fn_0004BC38): more than 2879 hours (120 days).
+- "Mini Game" (fn_0004BDA8): more than 719 hours.
+- Linked cabinets (link type (w >> 22) & 0xF above 1) take the three from the
+  master's status word instead (0xC0000900 + slot * 0x800 + 0x28; 0x38C68
+  writes this board's: 0x80000000 Use, 0x40000000 Disp, 0x20000000 Mini).
+
+The port never starts the timer (0x4BF00, the count compared with 99, sees
+it never reached: the hidden cars are in SELECT CAR already;
+tools/game_hooks.py, game_hooks.cpp).
 
 ## Operator settings (EEPROM copy) and difficulty
 
@@ -304,6 +330,18 @@ SEGA logo, attract, about 400 frames). 0x4C is not that: it enters the TEST
 menu first (0x137124 = 1, then 0x7107C), which ran unseen for some 1900
 frames. Writing -1 (power on) to the main sequence's next entry leaves the
 game stuck.
+
+## Mini Game (RIVIERA)
+
+On RIVIERA, knock down the two cones on a lap and a gap opens in the wall on
+the next one. fn_0003F62C, at the race set-up, sets +0x6B8 of the game
+(0x22CF14) when fn_0004BDA8 ("Mini Game", the arcade's timer: 30 days after
+the board's 100th game, "Num of games" 0x4B21C0) says yes, the course id
+(+0x30) is 4 (RIVIERA) and the board is not linked. Its words 0x22D5CC..
+0x22D5D8 (Enable, Ready, Start, Record), score +0x6C8, remain +0x6CC; its
+record is kept at 0x4B3D1C (backup RAM). The debug text "--- Mini Game ---"
+(fn_0004D870) prints them. The port answers yes at the three places the game
+asks fn_0004BDA8 (0x3F650, 0x4D5A0, 0x4D8A4; tools/game_hooks.py).
 
 ## Course objects (spectators, cameramen, signs...)
 

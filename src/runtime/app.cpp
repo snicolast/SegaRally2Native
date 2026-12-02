@@ -486,7 +486,10 @@ int main(int argc, char** argv) {
         printf("Snapshot %s (frame %llu)\n", g_opt.replay.c_str(), (unsigned long long)g_video_frame);
     } else {
         // Records and achievements: real games only, never the scripted or cheated test runs
-        if (g_opt.menu && g_auto.events.empty() && !stats_test) stats_init();
+        if (g_opt.menu && g_auto.events.empty() && !stats_test) {
+            stats_init();
+            backup_ram_load("save/backup.bin");   // the game's own records (RANKING, TOP 3)
+        }
         g_audio.start();
         // the menu instead of the attract (runtime.cpp); ARCADE ORIGINAL: the game as it is, from its SEGA logo
         g_hold = g_opt.menu && !g_opt.arcade;
@@ -901,6 +904,15 @@ int main(int argc, char** argv) {
                 return n;
             };
             bool race_hud = lit_at(16, 120, 18, 30) > 150 && lit_at(370, 480, 18, 30) > 150;
+            // The alternate race HUD (VIEW held while the stage loads): POSITION,
+            // TOTAL TIME and LAP TIME in one column at the top left, nothing at
+            // the top right or in the middle, and the time left over PASSING /
+            // DIFFERENCE at the bottom right (their first letters, left of where
+            // the standard HUD's car name starts). Its groups go to the corners
+            // through the same splits
+            race_hud = race_hud || (lit_at(16, 120, 18, 30) > 150 && lit_at(16, 120, 40, 50) > 150 &&
+                                    lit_at(370, 480, 18, 30) < 20 && lit_at(150, 350, 0, 60) < 20 &&
+                                    lit_at(356, 389, 350, 368) > 150);
             // Its labels as high-resolution text (the text cells), which the
             // stage's START!! card does not have: with no game world in the
             // scene, the moment before the race appears
@@ -2113,6 +2125,7 @@ int main(int argc, char** argv) {
     if (g_opt.replay.empty())
         for (int i = 0; i < 100 && !g_parked; i++) Sleep(10);   // a frame takes ~17 ms; 1 s is plenty
     g_audio.stop();
+    backup_ram_save();
     stats_save();
     fflush(stdout);
     ui.shutdown();

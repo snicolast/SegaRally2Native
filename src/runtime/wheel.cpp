@@ -27,7 +27,7 @@ constexpr int REST_END = 30000;            // a pedal's rest learnt late must be
 // shifters, hand brakes and button boxes that are USB devices of their own)
 enum Ctl {
     STEER, GAS, BRAKE, HANDBRAKE, HANDBRAKE_AXIS, SHIFT_UP, SHIFT_DOWN, GEAR1, GEAR2, GEAR3, GEAR4,
-    VIEW, COIN, START, MENU_ACCEPT, MENU_BACK, CTL_COUNT
+    VIEW, COIN, START, MENU_ACCEPT, MENU_BACK, MENU_UP, MENU_DOWN, MENU_LEFT, MENU_RIGHT, CTL_COUNT
 };
 // The older keys that give a whole group its device (pedals_device...)
 enum Role { NO_ROLE = -1, PEDALS, SHIFTER, HANDBRAKE_ROLE };
@@ -42,7 +42,13 @@ const CtlInfo CTL[CTL_COUNT] = {
     {"shift_up", 4, NO_ROLE},      {"shift_down", 5, NO_ROLE},
     {"gear1", -1, SHIFTER},        {"gear2", -1, SHIFTER},    {"gear3", -1, SHIFTER},    {"gear4", -1, SHIFTER},
     {"view", 3, NO_ROLE},          {"coin", 8, NO_ROLE},      {"start", 9, NO_ROLE},
-    {"menu_accept", 0, NO_ROLE},   {"menu_back", 2, NO_ROLE}};
+    {"menu_accept", 0, NO_ROLE},   {"menu_back", 2, NO_ROLE},
+    // Buttons that move in the menus, for wheels without a hat (issue #211): none by default
+    {"menu_up", -1, NO_ROLE},      {"menu_down", -1, NO_ROLE}, {"menu_left", -1, NO_ROLE},  {"menu_right", -1, NO_ROLE}};
+
+// The menus' controls: read only in the menus, so they can share a button with
+// a control of the drive (and take nothing from it when set)
+bool is_menu_ctl(int k) { return k == MENU_ACCEPT || k == MENU_BACK || (k >= MENU_UP && k <= MENU_RIGHT); }
 
 struct Config {
     std::string device;   // the wheel: part of its name (any case) or VID:PID, "#2" for the second of a name; "" = choose by itself
@@ -136,9 +142,12 @@ void write_ini(const Config& c) {
     for (int k : {SHIFT_UP, SHIFT_DOWN, VIEW, COIN, START}) line(k);
     fprintf(f,
             "; Menus and the pause screen: the hat (d-pad) moves, menu_accept and menu_back\n"
-            "; choose and go back, start resumes, the shift paddles change the settings tab\n");
+            "; choose and go back, start resumes, the shift paddles change the settings tab.\n"
+            "; menu_up/down/left/right: buttons that move too, for wheels without a hat (-1 =\n"
+            "; none). They can be buttons you drive with: in the menus those only move\n");
     line(MENU_ACCEPT);
     line(MENU_BACK);
+    for (int k = MENU_UP; k <= MENU_RIGHT; k++) line(k);
     fprintf(f, "; H shifter (gears 1-4): moving it to a gear or to neutral sets the gear; the\n"
                "; paddles still change it while it stays put\n");
     for (int k = GEAR1; k <= GEAR4; k++) line(k);
@@ -641,7 +650,8 @@ static void close_wheel() {
 static std::string uses_of(const Wheel& d) {
     static const char* const NAMES[CTL_COUNT] = {"steering", "accelerator", "brake", "hand brake", "hand brake",
                                                  "shift up", "shift down", "gear 1", "gear 2", "gear 3", "gear 4",
-                                                 "view", "coin", "start", "menu accept", "menu back"};
+                                                 "view", "coin", "start", "menu accept", "menu back",
+                                                 "menu up", "menu down", "menu left", "menu right"};
     std::string out;
     for (int k = 0; k < CTL_COUNT; k++) {
         if (g_src[k] != &d || g_cfg.ctl[k] < 0 || out.find(NAMES[k]) != std::string::npos) continue;
@@ -759,13 +769,16 @@ constexpr const char* SETUP = "SETUP";
 constexpr const char* CONTROLS = "CONTROLS";
 constexpr const char* FFB = "FORCE FEEDBACK";
 constexpr const char* ADVANCED = "ADVANCED";
+constexpr const char* MENU = "MENU BUTTONS";
 const Row ROWS[] = {{SETUP, "WHEEL SETUP", SET_SETUP},
                     {CONTROLS, "STEERING", STEER},      {CONTROLS, "ACCELERATOR", GAS},   {CONTROLS, "BRAKE", BRAKE},
                     {CONTROLS, "HAND BRAKE", HANDBRAKE}, {CONTROLS, "SHIFT UP", SHIFT_UP}, {CONTROLS, "SHIFT DOWN", SHIFT_DOWN},
                     {CONTROLS, "GEAR 1", GEAR1},         {CONTROLS, "GEAR 2", GEAR2},      {CONTROLS, "GEAR 3", GEAR3},
                     {CONTROLS, "GEAR 4", GEAR4},         {CONTROLS, "VIEW CHANGE", VIEW},  {CONTROLS, "START", START},
                     {FFB, "GAIN", SET_GAIN},             {FFB, "CENTRING SPRING", SET_SPRING}, {FFB, "INVERT FORCES", SET_INVERT},
-                    {ADVANCED, "WHEEL ROTATION", SET_ROTATION}, {ADVANCED, "STEERING DEAD ZONE", SET_DEAD}};
+                    {ADVANCED, "WHEEL ROTATION", SET_ROTATION}, {ADVANCED, "STEERING DEAD ZONE", SET_DEAD},
+                    {MENU, "MENU UP", MENU_UP},          {MENU, "MENU DOWN", MENU_DOWN},   {MENU, "MENU LEFT", MENU_LEFT},
+                    {MENU, "MENU RIGHT", MENU_RIGHT},    {MENU, "MENU ACCEPT", MENU_ACCEPT}, {MENU, "MENU BACK", MENU_BACK}};
 constexpr int ROW_COUNT = int(sizeof ROWS / sizeof ROWS[0]);
 constexpr int MAX_DEAD = 20;   // STEERING DEAD ZONE: up to 20 %
 // Listening: devices just opened settle first; one control's row gives up after a
@@ -944,6 +957,7 @@ void take(int k, uint32_t id, bool is_axis, int index, int16_t from, int16_t to)
         for (const Row& r : ROWS) {   // the same axis or button on the same device, in another control
             int j = r.ctl == HANDBRAKE && is_axis ? HANDBRAKE_AXIS : r.ctl;
             if (j < 0 || j == target || is_axis_ctl(j) != is_axis || c.ctl[j] != index) continue;
+            if (is_menu_ctl(j) != is_menu_ctl(target)) continue;   // a menu's button and the drive's can be one
             const Wheel* src = g_src[j];
             if (!src || !src->joy || src->id != id) continue;
             c.ctl[j] = old_n;
@@ -1175,6 +1189,19 @@ WheelPrompt wheel_prompt() {
         p.action = ctl == VIEW ? "PRESS THE BUTTON FOR VIEW CHANGE" : "PRESS THE BUTTON FOR START";
         p.hint = ctl == VIEW ? "The camera: behind the car or from the bonnet" : "Starts a race; in the race it pauses";
         break;
+    case MENU_UP:
+    case MENU_DOWN:
+    case MENU_LEFT:
+    case MENU_RIGHT:
+    case MENU_ACCEPT:
+    case MENU_BACK: {
+        static const char* const GLYPH[] = {"UP", "DOWN", "LEFT", "RIGHT"};
+        p.icon = WheelPrompt::BUTTON;
+        p.glyph = ctl == MENU_ACCEPT ? "OK" : ctl == MENU_BACK ? "BACK" : GLYPH[ctl - MENU_UP];
+        p.action = "PRESS THE BUTTON FOR " + std::string(ctl_label(ctl));
+        p.hint = "Only in the menus and the pause screen. It can also be a button you drive with";
+        break;
+    }
     default:
         break;
     }
@@ -1327,7 +1354,9 @@ std::vector<WheelRow> wheel_rows() {
                                                              : ctl_device(c, use) + " (not plugged in)";
             if (n < 0) {
                 row.value = "NONE";
-                row.hint = "Not set. Choose it and move the control to set it";
+                row.hint = use >= MENU_UP && use <= MENU_RIGHT
+                               ? "Not set: the wheel's D-pad moves in the menus. Choose it and press a button to use one too"
+                               : "Not set. Choose it and move the control to set it";
             } else {
                 std::string what = (is_axis ? "AXIS " : "BUTTON ") + std::to_string(n);
                 std::string dev = !found ? "NOT FOUND" : src == &g_wheel ? "WHEEL" : upper(where);
@@ -1538,16 +1567,25 @@ void wheels_poll(bool focused, bool menu, std::vector<PadKey>& keys) {
         g_last_gear = -2;   // back in the race: the stick's position counts again
     }
     if (menu && !wheel_listening()) {   // (while a control listens, its buttons are not the menu's)
+        // A button that moves in the menus and is the drive's too (MENU LEFT on a paddle) only
+        // moves here. (MENU ACCEPT / BACK on such a button do both, as they always did)
+        auto menu_owns = [](int k) {
+            for (int m = MENU_UP; m <= MENU_RIGHT; m++)
+                if (g_cfg.ctl[m] >= 0 && g_cfg.ctl[m] == g_cfg.ctl[k] && g_src[m] == g_src[k]) return true;
+            return false;
+        };
         if (pressed(MENU_ACCEPT)) keys.push_back(PadKey::Accept);
         if (pressed(MENU_BACK)) keys.push_back(PadKey::Back);
-        if (pressed(START)) keys.push_back(PadKey::Start);
-        if (pressed(SHIFT_DOWN)) keys.push_back(PadKey::TabPrev);
-        if (pressed(SHIFT_UP)) keys.push_back(PadKey::TabNext);
+        if (pressed(START) && !menu_owns(START)) keys.push_back(PadKey::Start);
+        if (pressed(SHIFT_DOWN) && !menu_owns(SHIFT_DOWN)) keys.push_back(PadKey::TabPrev);
+        if (pressed(SHIFT_UP) && !menu_owns(SHIFT_UP)) keys.push_back(PadKey::TabNext);
         int dir = -1;
         if (SDL_GetNumJoystickHats(w.joy) > 0) {
             uint8_t h = SDL_GetJoystickHat(w.joy, 0);
             dir = h & SDL_HAT_UP ? 0 : h & SDL_HAT_DOWN ? 1 : h & SDL_HAT_LEFT ? 2 : h & SDL_HAT_RIGHT ? 3 : -1;
         }
+        for (int i = 0; i < 4 && dir < 0; i++)   // MENU UP / DOWN / LEFT / RIGHT on buttons
+            if (held(MENU_UP + i)) dir = i;
         double now = now_s();
         if (dir != w.menu_dir || (dir >= 0 && now >= w.next_repeat)) {
             if (dir >= 0) {
