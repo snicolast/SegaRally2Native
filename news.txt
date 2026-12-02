@@ -11,7 +11,7 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
-[50] 2 December 2026
+[50] 3 December 2026
 - SYNC TO MONITOR (experimental, off by default): for monitors set to about 57.5 Hz, one game frame per refresh, with VSYNC ON (OPTIONS > EXPERIENCE > EXPERIMENTAL). Feedback welcome.
 
 [49] 2 December 2026
