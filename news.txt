@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[50] 2 December 2026
+- SYNC TO MONITOR (experimental, off by default): for monitors set to about 57.5 Hz, one game frame per refresh, with VSYNC ON (OPTIONS > EXPERIENCE > EXPERIMENTAL). Feedback welcome.
+
 [49] 2 December 2026
 - HD HUD: in 2nd place the race position no longer shows "1st", and 1st place now uses the HD "1st".
 
