@@ -18,6 +18,8 @@
 #include <vector>
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <mutex>
 
 #include "eeprom.h"
@@ -976,7 +978,23 @@ void video_snapshot() {
 
 double g_wait_seconds = 0;   // time spent waiting since the last frame event (game thread only)
 
-// Keeps the game at the original speed (vblank at FRAME_HZ)
+// SYNC TO MONITOR (runtime.h): the refreshes app.cpp counts, and the next one
+// the game waits for while g_sync_monitor is set
+std::atomic<bool> g_sync_monitor{false};
+static std::mutex g_refresh_mutex;
+static std::condition_variable g_refresh_cv;
+static uint64_t g_refreshes = 0;
+
+void game_refresh_tick() {
+    {
+        std::lock_guard<std::mutex> lock(g_refresh_mutex);
+        g_refreshes++;
+    }
+    g_refresh_cv.notify_one();
+}
+
+// Keeps the game at the original speed (vblank at FRAME_HZ); with SYNC TO
+// MONITOR, one frame per refresh of the monitor instead
 void pace_frame() {
     double wait_from = qpc_seconds();
     struct Done {   // whichever way pace_frame returns, the wait is counted
@@ -984,6 +1002,26 @@ void pace_frame() {
         ~Done() { g_wait_seconds += qpc_seconds() - from; }
     } done{wait_from};
     LARGE_INTEGER now;
+    static uint64_t refresh_used = 0;   // the refresh the last frame went with
+    {
+        std::unique_lock<std::mutex> lock(g_refresh_mutex);
+        if (g_sync_monitor) {
+            // The next refresh, or on by the clock after two missed (a window being
+            // dragged, a stage loading: the game goes on as before). Refreshes that
+            // went by while the game was busy are not caught up
+            bool refreshed = g_refresh_cv.wait_for(lock, std::chrono::milliseconds(35),
+                                                   [] { return g_refreshes > refresh_used || !g_sync_monitor || g_quit; });
+            refresh_used = g_refreshes;
+            if (refreshed && g_sync_monitor) {
+                lock.unlock();
+                // The own clock follows, to go back to it (SYNC off, focus lost) without catching up
+                QueryPerformanceCounter(&now);
+                g_start_time.QuadPart = now.QuadPart - LONGLONG(double(g_frame) / FRAME_HZ * double(g_qpf.QuadPart));
+                return;
+            }
+        }
+        refresh_used = g_refreshes;
+    }
     QueryPerformanceCounter(&now);
     double target = double(g_frame) / FRAME_HZ;
     double elapsed = double(now.QuadPart - g_start_time.QuadPart) / double(g_qpf.QuadPart);

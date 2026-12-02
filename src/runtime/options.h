@@ -51,6 +51,7 @@ struct Options {
     bool classic_hud = false;        // --classic-hud: the ROM's own HUD and screens (pixel letters, no redrawn dials, signs...)
     bool classic_liveries = false;   // --classic-liveries: the cars with the ROM's own paint (no texture pack in textures/)
     bool interp = true;              // --no-interp: show game frames as they are
+    bool sync_monitor = false;       // SYNC TO MONITOR (settings.ini sync_to_monitor = 1): MOTION ORIGINAL, one game frame per refresh near 57.5 Hz
     bool dump_textures = false;      // --dump-textures: write new textures to out/textures
     float light_gain = 1.0f;         // --light-gain: light multiplier on the sun and the ambient
     float bloom = 1;                 // --bloom [N] / --no-bloom: glow around bright things

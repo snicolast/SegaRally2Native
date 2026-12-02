@@ -63,6 +63,10 @@ struct FrontendSettings {
     // ORIGINAL's in its [arcade] section
     int experience = 0;
     bool smooth = true;     // the 3D drawn between game frames at the monitor's refresh rate
+    // SYNC TO MONITOR (EXPERIENCE > EXPERIMENTAL): MOTION ORIGINAL, and on a monitor at
+    // about the arcade's 57.5 Hz the game runs one frame per refresh, the way an
+    // emulator synced to the refresh does, instead of on its own 57.524 Hz clock (app.cpp)
+    bool sync_monitor = false;
     int saturation = 100;   // colour saturation in % (100 = original, the default)
     int gamma = 100;        // gamma x 100 (100 = original, higher = brighter)
     int vibration = 2;      // gamepad vibration: 0 off, 1 low, 2 medium, 3 high

@@ -49,7 +49,8 @@ void options_from_settings(Options& o, const FrontendSettings& ini) {
     o.max_aspect = FrontendSettings::aspect_ratio(ini.aspect);
     o.pixel_aspect = FrontendSettings::pixel_aspect(ini.aspect);
     o.hud_centre = ini.aspect == 4 || ini.hud_43;
-    o.interp = ini.smooth;
+    o.sync_monitor = ini.sync_monitor;
+    o.interp = ini.smooth && !ini.sync_monitor;   // (SYNC TO MONITOR: ORIGINAL, MOTION kept for when it is off)
     o.saturation = ini.saturation / 100.0f;
     o.gamma = ini.gamma / 100.0f;
     o.supersample = ini.render_scale / 100.0f;   // RENDER SCALE (--scale wins)
@@ -87,7 +88,8 @@ void settings_from_options(FrontendSettings& s, const Options& o) {
     if (o.game_mode >= 0) s.game_mode = o.game_mode;
     if (o.default_view >= 0) s.default_view = o.default_view;
     if (o.speed_kmh >= 0) s.speed_kmh = o.speed_kmh;
-    s.smooth = o.interp;
+    s.sync_monitor = o.sync_monitor;
+    s.smooth = o.interp || (o.sync_monitor && s.smooth);
     s.saturation = std::clamp(int(o.saturation * 100 + 0.5f), 0, 200);
     s.gamma = std::clamp(int(o.gamma * 100 + 0.5f), 50, 150);
     s.render_scale = std::clamp(int(o.supersample * 100 + 0.5f), 50, 200);

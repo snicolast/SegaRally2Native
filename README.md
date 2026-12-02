@@ -114,6 +114,7 @@ Untested on real hardware. Feedback welcome in the issues.
 - **Telemetry** (OPTIONS > EXPERIENCE > EXPERIMENTAL): speed, RPM, gear and G-forces for SimHub or a motion rig.
   - DiRT Rally format (default): UDP `127.0.0.1:20777`.
   - [OGS-TS](https://github.com/Open-Game-Standards/OGS-Telemetry-Standard): multicast `239.255.17.17:40123`. Thanks to Brian Gilbert.
+- **Sync to monitor** (OPTIONS > EXPERIENCE > EXPERIMENTAL): for a monitor set to a custom ~57.5 Hz mode. One game frame per refresh, like an emulator synced to vsync. Forces MOTION ORIGINAL.
 
 ## More
 

@@ -1103,6 +1103,8 @@ int main(int argc, char** argv) {
     LoopParts parts, worst_parts;
     double parts_from = 0;   // when the previous present call returned
     int parts_skip = 0;      // turns left out: a refresh skipped on purpose (the queue made shorter)
+    bool refresh_paced = false;   // this loop goes round once per refresh (VSYNC, MOTION ORIGINAL or MAX FPS MONITOR, the focus)
+    bool sync_locked = false;     // SYNC TO MONITOR pacing the game by the refreshes (runtime.h)
     for (;;) {
         {   // MAX FPS (with VSYNC in whole refreshes), never over the monitor's refresh rate
             // unless UNLIMITED without VSYNC (even when the driver has turned vsync off),
@@ -1116,6 +1118,7 @@ int main(int argc, char** argv) {
             else if (g_opt.interp && g_max_fps < 0 && !vsync)
                 step = 0;   // UNLIMITED, chosen by the player
             if (g_background_fps && g_opt.menu && GetForegroundWindow() != presenter.hwnd()) step = std::max(step, 1.0 / 30);
+            refresh_paced = vsync && step == period;
             // (dynamic resolution keeps the graphics card's time within that;
             // UNLIMITED: none to keep to, always the full size)
             renderer.set_gpu_budget(float(step * 1000.0));
@@ -1145,6 +1148,18 @@ int main(int argc, char** argv) {
                 parts_skip = 2;
             }
             went_out = out;
+        }
+        {   // SYNC TO MONITOR: a game frame for each refresh, started as an image
+            // reaches the screen, while the monitor runs within 1% of the arcade's
+            // 57.524 Hz (a custom 57.5 Hz mode); otherwise the game keeps its own clock
+            bool lock = g_opt.sync_monitor && refresh_paced && g_opt.replay.empty() &&
+                        std::abs(1.0 / display_clock.period / 57.524 - 1.0) < 0.01;
+            if (lock != sync_locked) {
+                sync_locked = lock;
+                g_sync_monitor = lock;
+                printf("[video] sync to monitor: %s (%.3f Hz)\n", lock ? "on" : "off", 1.0 / display_clock.period);
+            }
+            if (lock) game_refresh_tick();
         }
         double window_from = qpc_seconds();
         if (!presenter.pump()) break;
@@ -1221,6 +1236,10 @@ int main(int argc, char** argv) {
                 frontend.client_w = c.right, frontend.client_h = c.bottom;
                 frontend.desktop_w = m.right - m.left, frontend.desktop_h = m.bottom - m.top;
                 frontend.refresh_hz = hz;
+                frontend.invalidate();
+            }
+            if (frontend.sync_locked != sync_locked) {   // (SYNC TO MONITOR's hint)
+                frontend.sync_locked = sync_locked;
                 frontend.invalidate();
             }
             // Debugging aid: LW_MENU_POINTER="sx,sy", a pointer resting there on the screen:
@@ -1354,8 +1373,9 @@ int main(int argc, char** argv) {
                     g_opt.max_aspect = FrontendSettings::aspect_ratio(s.aspect);
                     g_opt.pixel_aspect = FrontendSettings::pixel_aspect(s.aspect);
                     g_opt.hud_centre = s.aspect == 4 || s.hud_43;
-                    if (g_opt.interp != s.smooth) {
-                        g_opt.interp = s.smooth;
+                    g_opt.sync_monitor = s.sync_monitor;   // (SYNC TO MONITOR: MOTION ORIGINAL)
+                    if (g_opt.interp != (s.smooth && !s.sync_monitor)) {
+                        g_opt.interp = s.smooth && !s.sync_monitor;
                         renderer.set_interpolation(1.0f);   // the latest game frame as it is
                         renderer.set_back_shift(0.0f);
                     }
@@ -1765,6 +1785,15 @@ int main(int argc, char** argv) {
                     if (w->state->time >= shown_time) break;
                 }
             }
+        } else if (prepared && !interpolating && sync_locked && ready && ready->serial > taken_serial) {
+            // SYNC TO MONITOR: each frame in turn, one per refresh. The newest at once
+            // showed a frame twice and left the next out whenever one was made ready
+            // just after this loop looked (a heavier scene); in turn it is only a
+            // refresh later. At most one waits behind it: more are left out
+            std::vector<std::shared_ptr<Prepared>> in_turn;
+            for (auto& w : waiting)
+                if (!built || w->state->frame >= built->frame) in_turn.push_back(w);   // (not those made before a switch)
+            next_ready = in_turn.empty() ? ready : in_turn.size() > 2 ? in_turn[in_turn.size() - 2] : in_turn.front();
         } else if (prepared && !interpolating && ready && ready->serial > taken_serial) {
             next_ready = ready;   // without interpolation, the newest at once
         }

@@ -84,6 +84,7 @@ void FrontendSettings::load(const char* path, const char* section) {
                 if (v == DIFFICULTY_KEYS[d]) difficulty = d;
         }   // (hd_text: before the HUD's pictures joined it)
         else if (k == "motion") smooth = v != "original";
+        else if (k == "sync_to_monitor") sync_monitor = on;
         else if (k == "saturation") saturation = std::clamp(atoi(value), 0, 200);
         else if (k == "gamma") gamma = std::clamp(int(atof(value) * 100 + 0.5), 50, 150);
         else if (k == "vibration") vibration = v == "low" ? 1 : v == "medium" ? 2 : v == "high" ? 3 : 0;
@@ -120,6 +121,8 @@ std::string FrontendSettings::text(bool section) const {
     std::string fps = max_fps < 0 ? "unlimited" : max_fps == 0 ? "monitor" : std::to_string(max_fps);
     snprintf(buf, sizeof(buf), "display_mode = %s\nresolution = %dx%d\nrender_scale = %d\nvsync = %s\nmax_fps = %s\nbackground_fps = %d\n",
              MODES[std::clamp(display_mode, 0, 2)], res_w, res_h, render_scale, vsync == 2 ? "adaptive" : vsync ? "on" : "off", fps.c_str(), background_fps);
+    out += buf;
+    snprintf(buf, sizeof(buf), "sync_to_monitor = %d\n", sync_monitor);
     out += buf;
     snprintf(buf, sizeof(buf), "dlss_model = %s\n", MODELS[std::clamp(dlss_model, 0, 3)]);
     out += buf;
