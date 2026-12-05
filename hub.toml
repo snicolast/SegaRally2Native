@@ -38,9 +38,9 @@ to = "third_party/downloads/miniz-3.0.2.zip"
 # file, URL and SHA256 as third_party/deps.txt (tools/pin_pack.py writes both)
 [[fetch]]
 name = "HD pack"
-url = "https://x"
-sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
-to = "third_party/downloads/nicosr2-x.zip"
+url = "https://github.com/snicolast/nicohdpacks/releases/download/nicosr2-fa5eb89/nicosr2.zip"
+sha256 = "9a881be72d1d5be173e765194faf96d3cfeecdc858403fa46e525551663327d5"
+to = "third_party/downloads/nicosr2-fa5eb89.zip"
 
 # DLAA/DLSS: built with a compiler other than MSVC, the game reaches DLSS
 # through dlss_bridge.dll (tools/dlss_bridge), which only MSVC can build. It is
