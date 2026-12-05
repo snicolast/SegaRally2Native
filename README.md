@@ -135,9 +135,10 @@ Entirely optional: it supports the work on this project, not the game, which bel
 ## License
 
 The code in this repository is under the [MIT License, with additional terms](LICENSE). The libraries and fonts in
-`third_party/` keep their own licenses. The gamepad button pictures in `res/pad/` are
-[Controller Input Icons](https://opengameart.org/content/controller-input-icons) by ElDuderino (CC0); the
-PlayStation-style ones in `res/pad/ps/` were drawn for this port from their shapes (`res/pad/ps/src/make.py`).
+`third_party/` keep their own licenses. The port's own art (the cars' HD paint, HUD and texts, the menus',
+the pads' and the wheel's pictures) is in [Nico HD Packs](https://github.com/snicolast/nicohdpacks), downloaded when the
+game is built; the gamepad button pictures there are [Controller Input Icons](https://opengameart.org/content/controller-input-icons)
+by ElDuderino (CC0), and the PlayStation-style ones were drawn for this port from their shapes.
 The game itself (ROM, code, data, music and voices) is not included and stays the property of its
 owners: you need your own copy of `srally2.zip`.
 

@@ -32,6 +32,16 @@ url = "https://github.com/richgel999/miniz/releases/download/3.0.2/miniz-3.0.2.z
 sha256 = "ada38db0b703a56d3dd6d57bf84a9c5d664921d870d8fea4db153979fb5332c5"
 to = "third_party/downloads/miniz-3.0.2.zip"
 
+# The game's art (the cars' HD paint, HUD and text pictures, the menus' and the
+# wheel's pictures): a release of Nico SR2's folder of Nico HD Packs, copied
+# into the game's folder when it is configured (cmake/hd_pack.cmake). The same
+# file, URL and SHA256 as third_party/deps.txt (tools/pin_pack.py writes both)
+[[fetch]]
+name = "HD pack"
+url = "https://x"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+to = "third_party/downloads/nicosr2-x.zip"
+
 # DLAA/DLSS: built with a compiler other than MSVC, the game reaches DLSS
 # through dlss_bridge.dll (tools/dlss_bridge), which only MSVC can build. It is
 # built from this repository in NicoLauncher-Hub (dlss/, with NVIDIA's license
