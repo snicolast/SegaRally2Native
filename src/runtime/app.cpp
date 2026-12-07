@@ -1643,9 +1643,9 @@ int main(int argc, char** argv) {
                 if (std::fabs(ps.raw_stick) > std::fabs(pl.stick)) pl.stick = ps.raw_stick;
                 pl.trigger = std::max(pl.trigger, ps.raw_trigger);
             }
-            Frontend::PadLive& shown = frontend.pad_live;
-            if (pl.on != shown.on || std::fabs(pl.stick - shown.stick) > 0.004f || std::fabs(pl.trigger - shown.trigger) > 0.004f) {
-                shown = pl;
+            Frontend::PadLive& pad_shown = frontend.pad_live;
+            if (pl.on != pad_shown.on || std::fabs(pl.stick - pad_shown.stick) > 0.004f || std::fabs(pl.trigger - pad_shown.trigger) > 0.004f) {
+                pad_shown = pl;
                 frontend.invalidate();
             }
         }
