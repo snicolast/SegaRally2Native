@@ -458,4 +458,27 @@ void TileGen::compose(const uint8_t* vram, const Output& out, const TextHD* text
             r[2] = row_py[best];
         }
     }
+
+    // A picture over the whole screen with a stray hole: the stages' START!!
+    // screens leave three pixels of their first tile transparent (the top-left
+    // corner), which showed as a black speck (issue #227). When the
+    // foreground covers the screen but for a handful of pixels, those take
+    // the colour of the nearest pixel around them
+    constexpr int MAX_HOLES = 8;
+    int holes = 0;
+    for (int i = 0; i < SCREEN_W * SCREEN_H && holes <= MAX_HOLES; i++) holes += front[i] == 0;
+    if (holes > 0 && holes <= MAX_HOLES) {
+        for (int y = 0; y < SCREEN_H; y++)
+            for (int x = 0; x < SCREEN_W; x++) {
+                if (front[y * SCREEN_W + x]) continue;
+                uint32_t fill = 0;
+                for (int r = 1; r <= 2 && !fill; r++)
+                    for (int dy = -r; dy <= r && !fill; dy++)
+                        for (int dx = -r; dx <= r && !fill; dx++) {
+                            int nx = x + dx, ny = y + dy;
+                            if (nx >= 0 && nx < SCREEN_W && ny >= 0 && ny < SCREEN_H) fill = front[ny * SCREEN_W + nx];
+                        }
+                front[y * SCREEN_W + x] = fill;
+            }
+    }
 }
