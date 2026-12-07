@@ -2,7 +2,7 @@
 
 #include "bindings.h"
 #include "wheel.h"
-#include "../ui/frontend_settings.h"   // steer_full_at, trigger_full_at
+#include "../ui/frontend_settings.h"   // pad_steer, pad_pedal
 
 #include <algorithm>
 #include <cmath>
@@ -150,15 +150,9 @@ void Gamepads::poll(int rumble, bool focused, bool menu) {
                 if (input_down(in[k])) return true;
             return false;
         };
-        // A trigger's travel as the pedal's (TRIGGER DEAD ZONE, TRIGGER SENSITIVITY): the game
-        // takes its pedals from 0x30 to 0xBF of 0xFF, so past the dead zone a trigger starts
-        // at 0x30 and is at 0xBF where trigger_full_at says. The defaults (19 %, 100 %): a
-        // trigger's travel as it is, as before these options
-        const float tdead = float(trigger_dead) / 100.0f, tfull = trigger_full_at(trigger_dead, trigger_sens);
-        auto pedal = [&](float t) {
-            constexpr float FROM = 48.0f / 255.0f, TO = 191.0f / 255.0f;
-            return t <= tdead ? 0.0f : std::min(FROM + (t - tdead) / (tfull - tdead) * (TO - FROM), 1.0f);
-        };
+        // A trigger's travel as the pedal's: TRIGGER DEAD ZONE and TRIGGER SENSITIVITY
+        // (pad_pedal; the defaults, 19 % and 100 %: the trigger's travel as it is, as before)
+        auto pedal = [&](float t) { return pad_pedal(t, trigger_dead, trigger_sens); };
         auto act_pedal = [&](int a) {
             const int* in = bind_pad(a);
             float v = 0;
@@ -243,8 +237,7 @@ void Gamepads::poll(int rumble, bool focused, bool menu) {
                 t = m < STICK_DEAD ? 0.0f : std::min((m - STICK_DEAD) / (0.95f - STICK_DEAD), 1.0f);
                 t *= 0.35f + 0.65f * t;
             } else {
-                const float dead = float(stick_dead) / 100.0f, full = steer_full_at(stick_dead, steer_sens);
-                t = m < dead ? 0.0f : std::min((m - dead) / (full - dead) * (80.0f / 127.0f), 1.0f);
+                t = pad_steer(m, stick_dead, steer_sens);
             }
             st.steer = sx < 0 ? -t : t;
             // The steering's buttons (OPTIONS > CONTROLS; the d-pad by

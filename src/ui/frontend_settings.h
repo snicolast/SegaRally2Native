@@ -125,3 +125,21 @@ inline float trigger_full_at(int dead, int sens) {
     float d = float(dead) / 100.0f, at = 0.75f + float(100 - sens) * 0.005f;
     return at < d + 0.1f ? d + 0.1f : at > 1.0f ? 1.0f : at;
 }
+// The stick's distance from the middle (0..1) as the steering sent to the game, 0..1 of
+// the 127 from the middle: 0 in the dead zone, the game's whole lock (80 of 127) at
+// steer_full_at, on to 127 past it (nothing more to the game, as before these options)
+inline float pad_steer(float m, int dead, int sens) {
+    float d = float(dead) / 100.0f, full = steer_full_at(dead, sens);
+    if (m < d) return 0.0f;
+    float t = (m - d) / (full - d) * (80.0f / 127.0f);
+    return t > 1.0f ? 1.0f : t;
+}
+// A trigger's pull (0..1) as the pedal sent to the game, 0..1 of 0xFF: the game takes
+// its pedals from 0x30 to 0xBF, so past the dead zone it starts at 0x30 and is at 0xBF
+// at trigger_full_at
+inline float pad_pedal(float t, int dead, int sens) {
+    float d = float(dead) / 100.0f, full = trigger_full_at(dead, sens);
+    if (t <= d) return 0.0f;
+    float v = (48.0f + (t - d) / (full - d) * (191.0f - 48.0f)) / 255.0f;
+    return v > 1.0f ? 1.0f : v;
+}
