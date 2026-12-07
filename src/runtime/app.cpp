@@ -2135,7 +2135,8 @@ int main(int argc, char** argv) {
                    (unsigned long long)shown, scene->polygons, scene->moving, scene->vertices.size());
             break;
         }
-        if (presents == 0) boot_log("first picture on screen");
+        static bool first_picture = true;   // (presents restarts every second)
+        if (first_picture) first_picture = false, boot_log("first picture on screen");
         presents++;
         scene_total += scene_seconds;
         ULONGLONG now = GetTickCount64();
