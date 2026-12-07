@@ -356,7 +356,7 @@ private:
     bool wrap_ = false;
     // Settings sections (OPTION_TABS in frontend.cpp says where each option goes),
     // shown as a column at the left of the settings page
-    enum { EXPERIENCE_TAB, GAME_TAB, DISPLAY_TAB, LIGHTING_TAB, AUDIO_TAB, CONTROLS_TAB, WHEEL_TAB };   // LIGHTING_TAB is shown as GRAPHICS
+    enum { EXPERIENCE_TAB, DISPLAY_TAB, LIGHTING_TAB, AUDIO_TAB, CONTROLS_TAB, WHEEL_TAB, GAME_TAB };   // LIGHTING_TAB is shown as GRAPHICS
     static constexpr int TAB_COUNT = 7;
     static const wchar_t* const TAB_NAMES[TAB_COUNT];
     struct OptionTab {
