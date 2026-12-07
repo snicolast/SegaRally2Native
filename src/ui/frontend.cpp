@@ -125,7 +125,7 @@ void Frontend::shutdown() {
 
 // ---- Menu contents and navigation ----
 
-const wchar_t* const Frontend::TAB_NAMES[Frontend::TAB_COUNT] = {L"EXPERIENCE", L"DISPLAY", L"GRAPHICS", L"AUDIO", L"CONTROLS", L"WHEEL"};
+const wchar_t* const Frontend::TAB_NAMES[Frontend::TAB_COUNT] = {L"EXPERIENCE", L"GAME", L"DISPLAY", L"GRAPHICS", L"AUDIO", L"CONTROLS", L"WHEEL"};
 
 // Every settings option: its tab, within the tab the order shown, and the
 // heading of each group of rows (on its first one). This is the one place to
@@ -134,9 +134,9 @@ const wchar_t* const Frontend::TAB_NAMES[Frontend::TAB_COUNT] = {L"EXPERIENCE", 
 // has no row in Sega Rally 2. A tab whose rows do not fit the page scrolls.
 const Frontend::OptionTab Frontend::OPTION_TABS[] = {
     {OPT_EXPERIENCE, EXPERIENCE_TAB, L"EDITION"}, {OPT_ARCADE_ASPECT, EXPERIENCE_TAB},
-    {OPT_TELEMETRY, EXPERIENCE_TAB, L"EXPERIMENTAL"}, {OPT_TELEMETRY_FORMAT, EXPERIENCE_TAB}, {OPT_SYNC_MONITOR, EXPERIENCE_TAB},
+    {OPT_TELEMETRY, GAME_TAB, L"TELEMETRY"}, {OPT_TELEMETRY_FORMAT, GAME_TAB},
     {OPT_DISPLAY, DISPLAY_TAB, L"SCREEN"}, {OPT_RESOLUTION, DISPLAY_TAB}, {OPT_ASPECT, DISPLAY_TAB}, {OPT_HUD_AREA, DISPLAY_TAB}, {OPT_SCALE, DISPLAY_TAB}, {OPT_MOTION, DISPLAY_TAB},
-    {OPT_VSYNC, DISPLAY_TAB}, {OPT_MAXFPS, DISPLAY_TAB}, {OPT_BGFPS, DISPLAY_TAB}, {OPT_AA, DISPLAY_TAB},
+    {OPT_VSYNC, DISPLAY_TAB}, {OPT_SYNC_MONITOR, DISPLAY_TAB}, {OPT_MAXFPS, DISPLAY_TAB}, {OPT_BGFPS, DISPLAY_TAB}, {OPT_AA, DISPLAY_TAB},
     {OPT_SAT, DISPLAY_TAB, L"PICTURE"}, {OPT_GAMMA, DISPLAY_TAB}, {OPT_SHARPEN, DISPLAY_TAB},
     {OPT_SUN, LIGHTING_TAB, L"LIGHTING"}, {OPT_SHADOWS, LIGHTING_TAB}, {OPT_CAR_PROBES, LIGHTING_TAB}, {OPT_CAR_SHADOWS, LIGHTING_TAB}, {OPT_HDR, LIGHTING_TAB}, {OPT_AO, LIGHTING_TAB},
     {OPT_BLOOM, LIGHTING_TAB}, {OPT_HAZE, LIGHTING_TAB},
@@ -153,7 +153,7 @@ const Frontend::OptionTab Frontend::OPTION_TABS[] = {
 };   // (DIFFICULTY: in PLAY > ARCADE CLASSIC's race set-up)
 
 // Under each section's name in the column at the left
-static const wchar_t* const TAB_ABOUT[] = {L"PC edition or the arcade as it was", L"Screen, smoothing, picture",
+static const wchar_t* const TAB_ABOUT[] = {L"PC edition or the arcade as it was", L"Telemetry for rigs and haptics", L"Screen, smoothing, picture",
                                            L"Lighting, ray tracing, arcade art", L"Volume, speakers, sound", L"Devices, keys and buttons, vibration",
                                            L"Controls, force feedback, rotation"};
 
@@ -338,7 +338,7 @@ std::vector<Frontend::Item> Frontend::items() const {
                 {OPT_BGFPS, L"BACKGROUND FPS", on_off(settings.background_fps),
                  L"On: 30 pictures a second at most while another window has the focus"},
                 {OPT_MOTION, L"MOTION", settings.smooth && !settings.sync_monitor ? L"SMOOTH" : L"ORIGINAL",
-                 settings.sync_monitor ? L"ORIGINAL while SYNC TO MONITOR is on (EXPERIENCE > EXPERIMENTAL)"
+                 settings.sync_monitor ? L"ORIGINAL while SYNC TO MONITOR is on"
                                        : L"Smooth: the 3D is also drawn between the game's 57.5 frames, at your monitor's refresh rate",
                  !settings.sync_monitor},
                 {OPT_VOLUME, L"EFFECTS", std::to_wstring(settings.volume), L"Volume of the sound effects and voices"},

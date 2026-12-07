@@ -83,7 +83,7 @@ extern std::atomic<float> g_wide_view, g_wide_applied;
 extern std::atomic<bool> g_hold;        // menus: the game stands still while set
 extern std::atomic<bool> g_quit, g_parked;   // shutdown handshake: ask, then wait for the park
 extern std::atomic<uint64_t> g_game_busy_us, g_game_frames;   // CPU time of the game thread, read once a second
-// SYNC TO MONITOR (EXPERIENCE > EXPERIMENTAL): while app.cpp sets g_sync_monitor (a
+// SYNC TO MONITOR (OPTIONS > DISPLAY): while app.cpp sets g_sync_monitor (a
 // monitor at about 57.5 Hz, MOTION ORIGINAL, VSYNC), the game runs one frame per
 // refresh, each started by game_refresh_tick() as an image reaches the screen,
 // instead of on its own 57.524 Hz clock (runtime.cpp, pace_frame)
