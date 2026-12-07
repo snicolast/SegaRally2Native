@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[53] 7 December 2026
+- Stage START!! screens: no more black speck in the top-left corner (or black line beside it in widescreen).
+
 [52] 7 December 2026
 - Ford Escort: the Ford logo on the rear should now read the right way round (HD LIVERIES).
 
