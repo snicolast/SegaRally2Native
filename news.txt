@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[52] 7 December 2026
+- Ford Escort: the Ford logo on the rear should now read the right way round (HD LIVERIES).
+
 [51] 5 December 2026
 - HD art (car paint, HUD, menus) now comes from Nico HD Packs, downloaded with the update. Same look as before.
 
