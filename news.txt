@@ -12,7 +12,7 @@
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
 [55] 8 December 2026
-- Telemetry now in OPTIONS > GAME, SYNC TO MONITOR in OPTIONS > DISPLAY.
+- Telemetry and SYNC TO MONITOR are no longer experimental: telemetry is now in OPTIONS > GAME, SYNC TO MONITOR in OPTIONS > DISPLAY.
 
 [54] 8 December 2026
 - Gamepad: dead zone and sensitivity for the stick and triggers (OPTIONS > CONTROLS > STICK AND TRIGGERS).
