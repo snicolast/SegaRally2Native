@@ -176,7 +176,10 @@ void VkPresenter::set_mode(int mode, int w, int h) {
         GetClientRect(hwnd_, &got);
         printf("[display] window: asked %dx%d, inside now %ldx%ld\n", w, h, got.right, got.bottom);
     } else {
-        if (!fullscreen_) GetWindowPlacement(hwnd_, &placement_);
+        if (!fullscreen_) {
+            GetWindowPlacement(hwnd_, &placement_);
+            if (placement_.showCmd == SW_HIDE) placement_.showCmd = SW_SHOWNORMAL;   // (at launch: not shown yet)
+        }
         if (mode == 2 && w > 0 && h > 0) {   // the monitor to that mode, for as long as the game runs (CDS_FULLSCREEN)
             DEVMODEA dm{};
             dm.dmSize = sizeof(dm);
@@ -224,9 +227,11 @@ std::vector<std::pair<int, int>> VkPresenter::display_modes() const {
     if (getenv("LW_ALL_MODES")) return modes;   // debugging aid: the list before the filter below
     // Only the usual shapes (4:3, 5:4, 16:10, 16:9, the 21:9 ones, 32:9; within 0.2 %,
     // even sizes), plus the desktop's mode and the largest (the monitor's own)
+    // (the desktop's as saved: exclusive full screen may already have the monitor in another mode)
     DEVMODEA cur{};
     cur.dmSize = sizeof(cur);
-    EnumDisplaySettingsA(mi.szDevice, ENUM_CURRENT_SETTINGS, &cur);
+    if (!EnumDisplaySettingsA(mi.szDevice, ENUM_REGISTRY_SETTINGS, &cur) || cur.dmPelsWidth == 0)
+        EnumDisplaySettingsA(mi.szDevice, ENUM_CURRENT_SETTINGS, &cur);
     std::pair<int, int> desktop{int(cur.dmPelsWidth), int(cur.dmPelsHeight)}, largest = modes.empty() ? desktop : modes.back();
     for (const auto& m : modes)
         if (m.first * m.second > largest.first * largest.second) largest = m;
@@ -241,13 +246,17 @@ std::vector<std::pair<int, int>> VkPresenter::display_modes() const {
     return usual;
 }
 
-bool VkPresenter::init(const char* title, int width, int height, bool with_ngx) {
+bool VkPresenter::init(const char* title, int width, int height, bool with_ngx, int mode, int mode_w, int mode_h) {
     HINSTANCE inst = GetModuleHandleA(nullptr);
     WNDCLASSA wc{};
     wc.lpfnWndProc = wndproc;
     wc.hInstance = inst;
     wc.hIcon = LoadIconA(inst, MAKEINTRESOURCEA(1));  // res/app.rc
     wc.hCursor = LoadCursor(nullptr, IDC_CROSS);
+    // Black until the first picture: the window shows while the game still
+    // loads (Vulkan, the renderer, the packs, the menu), and without a brush
+    // Windows painted it white all that time
+    wc.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
     wc.lpszClassName = "SegaRally2Native";
     RegisterClassA(&wc);
     RECT r{0, 0, width, height};
@@ -255,17 +264,21 @@ bool VkPresenter::init(const char* title, int width, int height, bool with_ngx) 
     // Debugging aid: LW_BACKGROUND, the window behind all the others, never
     // taking the keyboard (test runs while somebody is using the computer)
     static const bool background = getenv("LW_BACKGROUND") != nullptr;
-    hwnd_ = CreateWindowExA(background ? WS_EX_NOACTIVATE : 0, wc.lpszClassName, title,
-                            WS_OVERLAPPEDWINDOW | (background ? 0 : WS_VISIBLE), CW_USEDEFAULT, CW_USEDEFAULT,
-                            r.right - r.left, r.bottom - r.top, nullptr, nullptr, inst, nullptr);
+    // Created hidden: placed and in its MODE first, then shown (painted black)
+    hwnd_ = CreateWindowExA(background ? WS_EX_NOACTIVATE : 0, wc.lpszClassName, title, WS_OVERLAPPEDWINDOW,
+                            CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr, nullptr, inst,
+                            nullptr);
     if (!hwnd_) return false;
-    if (background)
-        SetWindowPos(hwnd_, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     if (const char* at = getenv("SR2_WINDOW_POS")) {   // debugging aid: the window there (e.g. -30000,0: out of sight)
         int x = 0, y = 0;
         if (sscanf(at, "%d,%d", &x, &y) == 2) SetWindowPos(hwnd_, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
     SetWindowLongPtrA(hwnd_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+    if (mode != 0 || (mode_w > 0 && mode_h > 0)) set_mode(mode, mode_w, mode_h);
+    if (background) SetWindowPos(hwnd_, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    else ShowWindow(hwnd_, SW_SHOW);
+    UpdateWindow(hwnd_);   // its black now, not when the main loop first takes the messages
+    pump_loading();
 
     if (!check(volkInitialize(), "volkInitialize (is the Vulkan driver missing?)")) return false;
 
@@ -596,6 +609,17 @@ void VkPresenter::destroy_swapchain() {
         if (views_[i]) vkDestroyImageView(device_, views_[i], nullptr);
     if (swapchain_) vkDestroySwapchainKHR(device_, swapchain_, nullptr);
     swapchain_ = VK_NULL_HANDLE;
+}
+
+bool VkPresenter::pump_loading() {
+    static const UINT RANGES[][2] = {{0, WM_KEYFIRST - 1}, {WM_KEYLAST + 1, WM_MOUSEFIRST - 1}, {WM_MOUSELAST + 1, 0xFFFFFFFFu}};
+    MSG msg;
+    for (const auto& r : RANGES)
+        while (PeekMessageA(&msg, nullptr, r[0], r[1], PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageA(&msg);
+        }
+    return !quit_;
 }
 
 bool VkPresenter::pump() {

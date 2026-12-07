@@ -258,7 +258,11 @@ static int screen_height(HWND hwnd) {
     DEVMODEA mode{};
     mode.dmSize = sizeof(mode);
     if (!GetMonitorInfoA(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &mi)) return 0;
-    if (!EnumDisplaySettingsA(mi.szDevice, ENUM_CURRENT_SETTINGS, &mode)) return 0;   // (real pixels, whatever the scaling)
+    // (real pixels, whatever the scaling; the desktop's as saved: exclusive full screen
+    // may already have the monitor in another mode)
+    if ((!EnumDisplaySettingsA(mi.szDevice, ENUM_REGISTRY_SETTINGS, &mode) || mode.dmPelsWidth == 0) &&
+        !EnumDisplaySettingsA(mi.szDevice, ENUM_CURRENT_SETTINGS, &mode))
+        return 0;
     return int(std::min(mode.dmPelsWidth, mode.dmPelsHeight));   // (the shorter side: a screen turned upright too)
 }
 
@@ -333,6 +337,14 @@ static void apply_picture_options(R3DRenderer& renderer, const Options& o) {
 int main(int argc, char** argv) {
     attach_parent_console();
     setvbuf(stdout, nullptr, _IONBF, 0);   // keep logs even if the process dies
+    // [boot] lines: what the launch spends its time on, up to the first picture
+    const double boot_from = qpc_seconds();
+    double boot_step = boot_from;
+    auto boot_log = [&](const char* what) {
+        double now = qpc_seconds();
+        printf("[boot] %-26s %6.0f ms  (%.0f ms since the start)\n", what, (now - boot_step) * 1000, (now - boot_from) * 1000);
+        boot_step = now;
+    };
     // The menus (and the settings they save) are left out of test runs, so
     // those always start from the same defaults
     g_opt.menu = !options_disable_menu(argc, argv);
@@ -420,6 +432,7 @@ int main(int argc, char** argv) {
         g_sound.set_rear_boost(g_opt.rear_boost);
         g_audio.set_speakers(AudioStream::Speakers(g_opt.speakers));
     }
+    boot_log("ROM and sound boards");
     g_ram = static_cast<uint8_t*>(calloc(RAM_SIZE + 8, 1));
     CreateDirectoryA("save", nullptr);
     CreateDirectoryA("out", nullptr);   // dumps, screenshots, out/missing.txt
@@ -444,16 +457,25 @@ int main(int argc, char** argv) {
     // SR2_WINDOW=WxH, the window's inside that size, e.g. 2560x720 for a 32:9 view)
     int win_w = int(SCREEN_H * 2 * std::clamp(g_opt.max_aspect, 4.0f / 3.0f, 16.0f / 9.0f)), win_h = SCREEN_H * 2;
     if (const char* e = getenv("SR2_WINDOW")) sscanf(e, "%dx%d", &win_w, &win_h);
-    if (!presenter.init("Sega Rally 2 Native by snicolast", win_w, win_h, g_opt.dlaa)) {
+    // The saved MODE and RESOLUTION already: the window opens black and as it
+    // stays, not a window that goes full screen once the menu is ready
+    const int launch_mode = g_opt.menu ? ini.display_mode : 0, launch_w = g_opt.menu ? ini.res_w : 0,
+              launch_h = g_opt.menu ? ini.res_h : 0;
+    if (!presenter.init("Sega Rally 2 Native by snicolast", win_w, win_h, g_opt.dlaa, launch_mode, launch_w, launch_h)) {
         fprintf(stderr, "Could not start Vulkan; try --headless\n");
         MessageBoxA(nullptr, "Could not start Vulkan. Update the graphics driver: the game needs Vulkan 1.3.",
                     "Sega Rally 2 Native", MB_OK | MB_ICONERROR);
         return 1;
     }
     printf("GPU: %s\n", presenter.device_name().c_str());
+    boot_log("window and Vulkan");
     if (aa_auto) g_opt.dlss = screen_height(presenter.hwnd()) > 1440 ? 1 : 0;   // DLSS QUALITY above 1440p
     g_pads.trigger_rumble = g_opt.trigger_rumble;
     g_pads.init();
+    boot_log("controllers");
+    // Windows' messages taken between the slow steps below (the main loop takes
+    // them from the first picture on): no "not responding" while it loads
+    presenter.pump_loading();
     timeBeginPeriod(1);
     QueryPerformanceFrequency(&g_qpf);
     QueryPerformanceCounter(&g_start_time);
@@ -501,6 +523,7 @@ int main(int argc, char** argv) {
         g_sound.set_muted(g_boot_skip);
         CreateThread(nullptr, 512u << 20, game_thread, nullptr, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
     }
+    boot_log("records, audio, game thread");
 
     R3DRenderer renderer;
     if (!renderer.init(presenter, g_opt.supersample, g_opt.msaa, g_opt.aniso, g_opt.dlaa, g_opt.dlss, g_opt.dlss_model)) {
@@ -511,6 +534,8 @@ int main(int argc, char** argv) {
                     "Sega Rally 2 Native", MB_OK | MB_ICONERROR);
         return 1;
     }
+    boot_log("3D renderer");
+    presenter.pump_loading();
     // DLAA or DLSS asked for on a card without them (not an RTX): FXAA instead
     const bool dlss_failed = g_opt.dlaa && !renderer.dlaa_active();
     if (dlss_failed) g_opt.dlaa = false, g_opt.dlss = 0, g_opt.fxaa = true, g_opt.msaa = 1;
@@ -581,6 +606,8 @@ int main(int argc, char** argv) {
     uint64_t back_rows_frame = ~0ull, shift_from = ~0ull, shift_to = ~0ull, built_from = ~0ull;
     TextHD text;   // menus, captions and score drawn from vector fonts
     if ((g_opt.menu || !g_opt.classic_hud) && text.init("textures/text")) renderer.set_text_atlas(text);
+    boot_log("texture packs, HD text");
+    presenter.pump_loading();
     std::atomic<bool> capture_2d{false};   // F12 / --shot: the next 2D composition is saved
     // (debugging aid: LW_2D_CAPTURE=1 with --replay saves the snapshot's 2D layers to out/2d)
     if (!g_opt.replay.empty() && getenv("LW_2D_CAPTURE")) capture_2d = true;
@@ -698,6 +725,8 @@ int main(int argc, char** argv) {
             frontend.set_motion(true);
         }
     }
+    boot_log("menu fonts, splash, pictures");
+    presenter.pump_loading();
     if (g_opt.menu) {
         FrontendSettings& s = frontend.settings;
         s = ini;   // all of save/settings.ini (the controls, the paths)...
@@ -728,7 +757,10 @@ int main(int argc, char** argv) {
         g_max_fps = s.max_fps;
         g_background_fps = s.background_fps;
         presenter.set_vsync(s.vsync);
-        if (s.display_mode != 0 || (s.res_w > 0 && s.res_h > 0)) presenter.set_mode(s.display_mode, s.res_w, s.res_h);
+        // (already in it since the window opened, unless the resolution was corrected above)
+        if ((s.display_mode != 0 || (s.res_w > 0 && s.res_h > 0)) &&
+            (s.display_mode != launch_mode || s.res_w != launch_w || s.res_h != launch_h))
+            presenter.set_mode(s.display_mode, s.res_w, s.res_h);
         // the logo first (not when a debugging aid drives the menu)
         // ARCADE ORIGINAL: no logo, no main menu: the game from its SEGA logo
         if (g_opt.arcade) frontend.open(Frontend::Screen::None);
@@ -813,6 +845,7 @@ int main(int argc, char** argv) {
     std::vector<uint32_t> toast_pixels;
     bool toast_shown = toast.init("third_party/fonts") && toast_layer.init(presenter);
     toast.set_volume(g_opt.volume);
+    boot_log("achievement notices");
 
     // Composes the 2D layers of a vblank (out.frame, its layer memory in
     // out.vram) for the renderer. One composition at a time (prep_mutex): the
@@ -2102,6 +2135,7 @@ int main(int argc, char** argv) {
                    (unsigned long long)shown, scene->polygons, scene->moving, scene->vertices.size());
             break;
         }
+        if (presents == 0) boot_log("first picture on screen");
         presents++;
         scene_total += scene_seconds;
         ULONGLONG now = GetTickCount64();

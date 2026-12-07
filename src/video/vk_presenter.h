@@ -22,12 +22,19 @@ public:
     using RecordFn = std::function<void(VkCommandBuffer cmd, VkImageView target, VkExtent2D extent)>;
 
     // with_ngx: also enables the Vulkan extensions NVIDIA's NGX features (DLSS,
-    // DLAA) need: their list is fixed at device creation
-    bool init(const char* title, int width, int height, bool with_ngx = false);
+    // DLAA) need: their list is fixed at device creation. mode, mode_w, mode_h:
+    // the saved MODE and RESOLUTION (set_mode), applied before the window shows,
+    // so it opens black and as it will stay (not a white window, then full screen)
+    bool init(const char* title, int width, int height, bool with_ngx = false, int mode = 0, int mode_w = 0,
+              int mode_h = 0);
     void shutdown();
 
     // Processes window messages; returns false once it is closed
     bool pump();
+    // While the game still loads: the window's own messages (painting, moving,
+    // closing), so Windows does not take it for hung; keys and the mouse wait
+    // in the queue for the menu (pump() once it is up)
+    bool pump_loading();
     // Records and presents a frame with vsync. The image arrives in
     // COLOR_ATTACHMENT_OPTIMAL and must be left that way when done.
     void frame(const RecordFn& record);
