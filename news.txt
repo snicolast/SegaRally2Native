@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[54] 7 December 2026
+- Gamepad: dead zone and sensitivity for the stick and the triggers (OPTIONS > CONTROLS > STICK AND TRIGGERS), with live bars to set them. The defaults feel as before.
+
 [53] 7 December 2026
 - Stage START!! screens: no more black speck in the top-left corner (or black line beside it in widescreen).
 
