@@ -247,6 +247,7 @@ std::vector<std::pair<int, int>> VkPresenter::display_modes() const {
 }
 
 bool VkPresenter::init(const char* title, int width, int height, bool with_ngx, int mode, int mode_w, int mode_h) {
+    double step = qpc_seconds();   // [boot] sub-steps
     HINSTANCE inst = GetModuleHandleA(nullptr);
     WNDCLASSA wc{};
     wc.lpfnWndProc = wndproc;
@@ -279,6 +280,7 @@ bool VkPresenter::init(const char* title, int width, int height, bool with_ngx, 
     else ShowWindow(hwnd_, SW_SHOW);
     UpdateWindow(hwnd_);   // its black now, not when the main loop first takes the messages
     pump_loading();
+    boot_step("window shown", step);
 
     if (!check(volkInitialize(), "volkInitialize (is the Vulkan driver missing?)")) return false;
 
@@ -303,6 +305,7 @@ bool VkPresenter::init(const char* title, int width, int height, bool with_ngx, 
     ici.enabledExtensionCount = uint32_t(inst_ext.size());
     ici.ppEnabledExtensionNames = inst_ext.data();
     if (!check(vkCreateInstance(&ici, nullptr, &instance_), "vkCreateInstance")) return false;
+    boot_step("Vulkan instance", step);
     volkLoadInstance(instance_);
 
     VkWin32SurfaceCreateInfoKHR sci{VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
@@ -495,7 +498,9 @@ bool VkPresenter::init(const char* title, int width, int height, bool with_ngx, 
     dci.pQueueCreateInfos = &qci;
     dci.enabledExtensionCount = uint32_t(dev_ext.size());
     dci.ppEnabledExtensionNames = dev_ext.data();
+    boot_step("GPU chosen", step);
     if (!check(vkCreateDevice(gpu_, &dci, nullptr, &device_), "vkCreateDevice")) return false;
+    boot_step("Vulkan device", step);
     volkLoadDevice(device_);
     vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
 
@@ -514,7 +519,9 @@ bool VkPresenter::init(const char* title, int width, int height, bool with_ngx, 
     fi.flags = VK_FENCE_CREATE_SIGNALED_BIT;
     vkCreateFence(device_, &fi, nullptr, &fence_);
 
-    return create_swapchain();
+    bool swapchain = create_swapchain();
+    boot_step("swapchain", step);
+    return swapchain;
 }
 
 bool VkPresenter::create_swapchain() {

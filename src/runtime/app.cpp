@@ -339,11 +339,11 @@ int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);   // keep logs even if the process dies
     // [boot] lines: what the launch spends its time on, up to the first picture
     const double boot_from = qpc_seconds();
-    double boot_step = boot_from;
+    double boot_last = boot_from;
     auto boot_log = [&](const char* what) {
         double now = qpc_seconds();
-        printf("[boot] %-26s %6.0f ms  (%.0f ms since the start)\n", what, (now - boot_step) * 1000, (now - boot_from) * 1000);
-        boot_step = now;
+        printf("[boot] %-26s %6.0f ms  (%.0f ms since the start)\n", what, (now - boot_last) * 1000, (now - boot_from) * 1000);
+        boot_last = now;
     };
     // The menus (and the settings they save) are left out of test runs, so
     // those always start from the same defaults

@@ -21,6 +21,7 @@
 #include "r3d.vert.h"
 #include "r3d_rt.vert.h"
 #include "tilegen.h"
+#include "../common/clock.h"   // [boot] sub-steps
 
 namespace {
 
@@ -179,6 +180,7 @@ void R3DRenderer::transition(VkCommandBuffer cmd, Image& img, VkImageLayout to, 
 bool R3DRenderer::init(VkPresenter& vk, float supersample, int msaa, int aniso, bool dlaa, int dlss_mode, int dlss_model) {
     vk_ = &vk;
     dev_ = vk.device();
+    double step = qpc_seconds();   // [boot] sub-steps
     supersample_ = std::clamp(supersample, 0.5f, 4.0f);
     aniso_ = float(std::clamp(aniso, 0, 16));
     // DLAA does the anti-aliasing itself from aliased single-sample input
@@ -196,6 +198,7 @@ bool R3DRenderer::init(VkPresenter& vk, float supersample, int msaa, int aniso, 
         printf("[dlaa] mode %d (3D %.0f%% of the size), preset %c (%s, FP8 %s), %u jitter phases\n", mode,
                100.0f / upscale_, char('A' + dlss_preset_ - 1), dlss_model ? "chosen" : "auto", fp8 ? "yes" : "no",
                jitter_phases_);
+        boot_step("DLSS (NVIDIA NGX)", step);
     } else if (dlaa) {   // no DLSS on this card (not an RTX, or no NGX): FXAA, far cheaper than MSAA on an old card
         msaa = 1;
         fxaa_ = true;
@@ -288,7 +291,9 @@ bool R3DRenderer::init(VkPresenter& vk, float supersample, int msaa, int aniso, 
 
     // Ray tracing, when the GPU has it: its acceleration structure is built once
     // empty here, so the descriptors always point at a valid one
+    boot_step("images and buffers", step);
     if (rt_.init(vk)) printf("[video] ray tracing available (sun shadows)\n");
+    boot_step("ray tracing", step);
 
     // Descriptor sets: texture RAM for the 3D pass; 3D image + two 2D layers for composition;
     // both also see the atmosphere parameters
@@ -520,7 +525,10 @@ bool R3DRenderer::init(VkPresenter& vk, float supersample, int msaa, int aniso, 
     pli.pPushConstantRanges = &apr;
     vkCreatePipelineLayout(dev_, &pli, nullptr, &ao_layout_);
 
-    return create_pipelines();
+    boot_step("descriptor sets", step);
+    bool pipelines = create_pipelines();
+    boot_step("pipelines (shaders)", step);
+    return pipelines;
 }
 
 // The composition's sets: the main one and, as set 1, the bloom / exposure /
