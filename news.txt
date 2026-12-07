@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[56] 8 December 2026
+- Improved game boot: a black screen while the game loads, no more white window.
+
 [55] 8 December 2026
 - Telemetry and SYNC TO MONITOR are no longer experimental: telemetry is now in OPTIONS > GAME, SYNC TO MONITOR in OPTIONS > DISPLAY.
 
