@@ -47,6 +47,9 @@ layout(push_constant) uniform Compose {
 const ivec2 SIZE_2D = ivec2(496, 384);
 const int BACK_MARGIN = 440;   // tilegen.h: the back layers extend beyond both sides
 const ivec2 SIZE_BACK = ivec2(496 + 2 * BACK_MARGIN, 384);
+// The foreground column repeated beside the 4:3 area (centre of the 4th from
+// each edge: the upscalers read two columns either side of it)
+const float SIDE_COLUMN = 3.5;
 
 // ---- xBR-lv2 ---------------------------------------------------------------
 
@@ -411,7 +414,7 @@ void main() {
         }
         vec2 q = vec2((p.x - pc.layer2d.x) / pc.layer2d.y, p.y);
         // The back layers (sky) were drawn wider than the screen; beyond that
-        // and for the front layers the outermost column is repeated
+        // and for the front layers a column near the edge is repeated (SIDE_COLUMN)
         vec2 qb = vec2((q.x * float(SIZE_2D.x) + float(BACK_MARGIN)) / float(SIZE_BACK.x), q.y);
         // Between game frames the back layers (sky) go part of the way back to
         // where they were, like the 3D image in front of them
@@ -420,7 +423,13 @@ void main() {
             if (m.b > 0.5) qb -= (m.rg * 255.0 - 128.0) * pc.motion.x / vec2(SIZE_BACK);
         }
         qb.x = clamp(qb.x, 0.5 / float(SIZE_BACK.x), 1.0 - 0.5 / float(SIZE_BACK.x));
-        q.x = clamp(q.x, 0.5 / 496.0, 1.0 - 0.5 / 496.0);
+        // Beside the 4:3 area a column a few pixels in is repeated, not the
+        // outermost one: that can hold a stray pixel the original's screen
+        // edge hid (a black corner on the stages' START!! screens), which
+        // repeated across the side became a line (issue #227)
+        if (q.x < 0.0) q.x = SIDE_COLUMN / 496.0;
+        else if (q.x > 1.0) q.x = 1.0 - SIDE_COLUMN / 496.0;
+        else q.x = clamp(q.x, 0.5 / 496.0, 1.0 - 0.5 / 496.0);
         bool inside_43 = p.x >= pc.layer2d.x && p.x <= pc.layer2d.x + pc.layer2d.y;
         vec2 sky_dx = dFdx(qb * vec2(SIZE_BACK)) / 512.0, sky_dy = dFdy(qb * vec2(SIZE_BACK)) / 512.0;
         vec4 back = vec4(0.0);
@@ -436,7 +445,7 @@ void main() {
         float row = q.y * 384.0;
         // Where the foreground's replacement pictures are looked up (2D pixels):
         // moved with the HUD like the foreground itself (-1: none there).
-        // Beside the 4:3 area the outermost column is repeated, as for the
+        // Beside the 4:3 area the same column is repeated as for the
         // foreground: a picture over the whole screen (FOREST's START!!) fills
         // the sides like the game's own screens instead of leaving them black
         vec2 pic_pos = vec2(q.x * 496.0, p.y * 384.0);
