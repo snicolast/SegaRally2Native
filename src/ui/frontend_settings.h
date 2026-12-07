@@ -71,6 +71,13 @@ struct FrontendSettings {
     int gamma = 100;        // gamma x 100 (100 = original, higher = brighter)
     int vibration = 2;      // gamepad vibration: 0 off, 1 low, 2 medium, 3 high
     int trigger_rumble = 100;   // the triggers' own motors (Xbox One / Series pads), % of VIBRATION's strength, steps of 10
+    // CONTROLS > STICK AND TRIGGERS (gamepad.cpp): the steering stick's dead zone (% of its
+    // travel), how quickly it reaches the car's whole lock (%), the same for the pedal
+    // triggers. The defaults are the feel before these options (steer_full_at, trigger_full_at)
+    int stick_dead = 4;         // 0..30
+    int steer_sens = 100;       // 60..150, steps of 10
+    int trigger_dead = 19;      // 0..40: the game's own pedals do nothing under ~19 % (0x30 of 0xFF)
+    int trigger_sens = 100;     // 50..150, steps of 10
     // The gamepad's buttons in the menus: 0 AUTO (PlayStation's for a DualShock or
     // a DualSense, else Xbox's), 1 XBOX, 2 PLAYSTATION
     int button_prompts = 0;
@@ -103,3 +110,18 @@ struct FrontendSettings {
     static float aspect_ratio(int aspect);
     static float pixel_aspect(int /*aspect*/) { return (4.0f / 3.0f) / (496.0f / 384.0f); }
 };
+
+// STEERING SENSITIVITY and TRIGGER SENSITIVITY as the share of the travel (0..1)
+// where the stick gives the car's whole lock and a trigger the whole pedal. The
+// game turns no further than 80 of the steering's 127 from the middle, so with
+// the stick straight from 4 % to 98 % (before these options) that is at 63 %;
+// its pedals go from 0x30 to 0xBF of 0xFF, all of it at 75 % of a trigger.
+// 100 %: those; less: further along (60 %: the stick's edge), more: sooner
+inline float steer_full_at(int dead, int sens) {
+    float d = float(dead) / 100.0f, at = (0.04f + 0.94f * 80.0f / 127.0f) * 100.0f / float(sens > 0 ? sens : 100);
+    return at < d + 0.1f ? d + 0.1f : at > 0.98f ? 0.98f : at;
+}
+inline float trigger_full_at(int dead, int sens) {
+    float d = float(dead) / 100.0f, at = 0.75f + float(100 - sens) * 0.005f;
+    return at < d + 0.1f ? d + 0.1f : at > 1.0f ? 1.0f : at;
+}

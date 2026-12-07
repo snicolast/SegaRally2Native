@@ -89,6 +89,10 @@ void FrontendSettings::load(const char* path, const char* section) {
         else if (k == "gamma") gamma = std::clamp(int(atof(value) * 100 + 0.5), 50, 150);
         else if (k == "vibration") vibration = v == "low" ? 1 : v == "medium" ? 2 : v == "high" ? 3 : 0;
         else if (k == "trigger_rumble") trigger_rumble = std::clamp(atoi(value) / 10 * 10, 0, 100);
+        else if (k == "stick_dead_zone") stick_dead = std::clamp(atoi(value), 0, 30);
+        else if (k == "steering_sensitivity") steer_sens = std::clamp((atoi(value) + 5) / 10 * 10, 60, 150);
+        else if (k == "trigger_dead_zone") trigger_dead = std::clamp(atoi(value), 0, 40);
+        else if (k == "trigger_sensitivity") trigger_sens = std::clamp((atoi(value) + 5) / 10 * 10, 50, 150);
         else if (k == "button_prompts") button_prompts = v == "xbox" ? 1 : v == "playstation" ? 2 : 0;
         else if (k == "splash_screens") splash = on;
         else if (k == "menu_music") menu_music = on;
@@ -138,6 +142,9 @@ std::string FrontendSettings::text(bool section) const {
     snprintf(buf, sizeof(buf), "button_prompts = %s\n", PROMPTS[std::clamp(button_prompts, 0, 2)]);
     out += buf;
     snprintf(buf, sizeof(buf), "rt_reflections = %d\nglobal_illumination = %s\ndust = %s\ndifficulty = %s\nhd_liveries = %d\ntrigger_rumble = %d\nobject_distance = %d\n", reflections, gi ? "low" : "off", dust ? "enhanced" : "original", DIFFICULTY_KEYS[std::clamp(difficulty, 0, 4)], hd_liveries, trigger_rumble, object_distance);
+    out += buf;
+    snprintf(buf, sizeof(buf), "stick_dead_zone = %d\nsteering_sensitivity = %d\ntrigger_dead_zone = %d\ntrigger_sensitivity = %d\n",
+             stick_dead, steer_sens, trigger_dead, trigger_sens);
     out += buf;
     static const char* const ASPECTS[5] = {"auto", "32:9", "21:9", "16:9", "4:3"};
     snprintf(buf, sizeof(buf), "aspect = %s\nhud = %s\ngame_mode = %s\ndefault_view = %s\nspeed = %s\nfree_play = %d\n",

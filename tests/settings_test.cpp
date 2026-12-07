@@ -50,6 +50,7 @@ static FrontendSettings changed() {
     s.aspect = 2, s.hud_43 = true, s.free_play = false, s.experience = 1;
     s.smooth = false, s.sync_monitor = true, s.saturation = 120, s.gamma = 130, s.vibration = 1, s.trigger_rumble = 40;
     s.button_prompts = 2;
+    s.stick_dead = 10, s.steer_sens = 70, s.trigger_dead = 5, s.trigger_sens = 130;
     s.splash = false, s.menu_music = false;
     s.telemetry = true, s.telemetry_port = 5555, s.telemetry_format = 1;
     return s;
@@ -70,6 +71,15 @@ int main() {
         CHECK(b.aa == 4 && b.dlss_model == 2 && b.bloom == 3 && b.ray_tracing == 1 && b.object_distance == 150);
         CHECK(b.difficulty == 3 && b.aspect == 2 && b.hud_43 && b.gamma == 130 && b.telemetry_port == 5555);
         CHECK(b.button_prompts == 2 && b.sync_monitor);
+        CHECK(b.stick_dead == 10 && b.steer_sens == 70 && b.trigger_dead == 5 && b.trigger_sens == 130);
+    }
+    {   // STICK AND TRIGGERS: the defaults as before the options (full lock at 63 %, a whole pedal at 75 %),
+        // 60 % the stick's edge, 50 % a trigger's end
+        FrontendSettings d;
+        CHECK(std::fabs(steer_full_at(d.stick_dead, d.steer_sens) - 0.632f) < 0.002f);
+        CHECK(std::fabs(trigger_full_at(d.trigger_dead, d.trigger_sens) - 0.75f) < 0.001f);
+        CHECK(steer_full_at(4, 60) == 0.98f && trigger_full_at(19, 50) == 1.0f);
+        CHECK(steer_full_at(30, 150) > 0.39f && trigger_full_at(40, 150) >= 0.5f);
     }
     {   // SYNC TO MONITOR: MOTION ORIGINAL while on; MOTION's own choice kept for when it is off
         FrontendSettings a;

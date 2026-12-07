@@ -148,6 +148,7 @@ const Frontend::OptionTab Frontend::OPTION_TABS[] = {
     {OPT_CONNECTED, CONTROLS_TAB, L"DEVICES"},
     {OPT_BIND, CONTROLS_TAB, L"KEYS"},   // (its heading: bind_lines' group, KEYBOARD KEYS or GAMEPAD BUTTONS)
     {OPT_VIBRATION, CONTROLS_TAB, L"GAMEPAD"}, {OPT_TRIGGERS, CONTROLS_TAB}, {OPT_PROMPTS, CONTROLS_TAB},
+    {OPT_STICK_DEAD, CONTROLS_TAB, L"STICK AND TRIGGERS"}, {OPT_STEER_SENS, CONTROLS_TAB}, {OPT_TRIGGER_DEAD, CONTROLS_TAB}, {OPT_TRIGGER_SENS, CONTROLS_TAB},
     {OPT_WHEEL, WHEEL_TAB, L"CONTROLS"},   // (its headings: each wheel_lines row's group)
 };   // (DIFFICULTY: in PLAY > ARCADE CLASSIC's race set-up)
 
@@ -269,6 +270,7 @@ std::vector<Frontend::Item> Frontend::items() const {
             L"Shadows from a shadow map and occlusion from the depth, as without ray tracing",
             L"Sun shadows traced through the world: every car and tree, soft with distance",
             L"Also the ambient occlusion: corners and the ground under things, even off screen"};
+        auto pct = [](float share) { return std::to_wstring(int(std::lround(share * 100.0f))) + L"%"; };   // 0..1 as "63%"
         // The pads and the wheel the game sees (app.cpp fills `gamepads`): the
         // row's value, cut to fit, and the whole list as its hint
         std::wstring connected = gamepads.empty() ? L"NONE" : gamepads;
@@ -414,6 +416,18 @@ std::vector<Frontend::Item> Frontend::items() const {
                 {OPT_TRIGGERS, L"TRIGGER RUMBLE", settings.trigger_rumble ? std::to_wstring(settings.trigger_rumble) + L"%" : std::wstring(L"OFF"),
                  L"Xbox One / Series pads: the brake trigger trembles as you slow down, the accelerator as the wheels spin, "
                  L"both over bumps (a share of VIBRATION)"},
+                {OPT_STICK_DEAD, L"STICK DEAD ZONE", std::to_wstring(settings.stick_dead) + L"%",
+                 L"How far the left stick moves before the car steers. Raise it if the car steers by itself "
+                 L"(a worn stick drifting). Default 4%"},
+                {OPT_STEER_SENS, L"STEERING SENSITIVITY", std::to_wstring(settings.steer_sens) + L"%",
+                 L"The stick turns the front wheels all the way at " + pct(steer_full_at(settings.stick_dead, settings.steer_sens)) +
+                     L" of its travel. Lower: finer and slower, 60% at the stick's edge. Higher: quicker. Default 100%"},
+                {OPT_TRIGGER_DEAD, L"TRIGGER DEAD ZONE", std::to_wstring(settings.trigger_dead) + L"%",
+                 L"How far a trigger goes before the accelerator or the brake does anything. Default 19%, "
+                 L"where the game's own pedals start"},
+                {OPT_TRIGGER_SENS, L"TRIGGER SENSITIVITY", std::to_wstring(settings.trigger_sens) + L"%",
+                 L"A trigger gives the whole accelerator or brake at " + pct(trigger_full_at(settings.trigger_dead, settings.trigger_sens)) +
+                     L" of its pull. Lower: more travel, 50% at the end of it. Higher: sooner. Default 100%"},
                 {OPT_PROMPTS, L"BUTTON PROMPTS", PROMPT_STYLES[std::clamp(settings.button_prompts, 0, 2)],
                  L"The gamepad's buttons in the menus. AUTO: a DualShock or DualSense shows its own, other pads the Xbox ones. "
                  L"Through Steam Input or DS4Windows a PlayStation pad looks like an Xbox one: choose PLAYSTATION"}};
@@ -691,6 +705,22 @@ void Frontend::activate(const Item& it, int dir) {
     case OPT_TRIGGERS:   // 0..100 % in steps of 10; a click past the top starts again from OFF
         settings.trigger_rumble = dir > 0 && settings.trigger_rumble >= 100 && wrap_
                                       ? 0 : std::clamp(settings.trigger_rumble + 10 * dir, 0, 100);
+        push(Action::SettingsChanged);
+        break;
+    case OPT_STICK_DEAD:   // 0..30 % in steps of 1; a click past the top starts again from 0
+        settings.stick_dead = dir > 0 && settings.stick_dead >= 30 && wrap_ ? 0 : std::clamp(settings.stick_dead + dir, 0, 30);
+        push(Action::SettingsChanged);
+        break;
+    case OPT_TRIGGER_DEAD:   // 0..40 %
+        settings.trigger_dead = dir > 0 && settings.trigger_dead >= 40 && wrap_ ? 0 : std::clamp(settings.trigger_dead + dir, 0, 40);
+        push(Action::SettingsChanged);
+        break;
+    case OPT_STEER_SENS:   // 60..150 % in steps of 10
+        settings.steer_sens = dir > 0 && settings.steer_sens >= 150 && wrap_ ? 60 : std::clamp(settings.steer_sens + 10 * dir, 60, 150);
+        push(Action::SettingsChanged);
+        break;
+    case OPT_TRIGGER_SENS:   // 50..150 %
+        settings.trigger_sens = dir > 0 && settings.trigger_sens >= 150 && wrap_ ? 50 : std::clamp(settings.trigger_sens + 10 * dir, 50, 150);
         push(Action::SettingsChanged);
         break;
     case OPT_SAT:   // 0..200 % in steps of 10; a click past the top starts again from the bottom
@@ -1307,6 +1337,10 @@ bool Frontend::first_value(Id id) {
     case OPT_LIVERIES: s.hd_liveries = true; break;
     case OPT_VIBRATION: s.vibration = 0; break;
     case OPT_TRIGGERS: s.trigger_rumble = 0; break;
+    case OPT_STICK_DEAD: s.stick_dead = 0; break;
+    case OPT_STEER_SENS: s.steer_sens = 60; break;
+    case OPT_TRIGGER_DEAD: s.trigger_dead = 0; break;
+    case OPT_TRIGGER_SENS: s.trigger_sens = 50; break;
     case OPT_PROMPTS: s.button_prompts = 0; break;
     default: return false;
     }
@@ -2902,6 +2936,30 @@ void Frontend::draw_options_page(const std::vector<Item>& list, bool over_game) 
                 } else {
                     fill(mx0, cy - mh / 2, mx0 + int(float(mw) * std::clamp(wl.live, 0.0f, 1.0f)), cy + mh / 2, 0x4CC264, 1);
                 }
+            }
+        }
+        if (pad_live.on && it.id >= OPT_STICK_DEAD && it.id <= OPT_TRIGGER_SENS) {
+            // STICK AND TRIGGERS: the stick from the middle, or the further pressed trigger, as it is now,
+            // with thin marks where the dead zone ends and where the whole lock / pedal is
+            bool stick = it.id == OPT_STICK_DEAD || it.id == OPT_STEER_SENS;
+            int mx0 = rows_x0 + std::max(lw + U(18), U(300)), mw = U(110), mh = U(8);
+            float dead = float(stick ? settings.stick_dead : settings.trigger_dead) / 100.0f;
+            float full = stick ? steer_full_at(settings.stick_dead, settings.steer_sens) : trigger_full_at(settings.trigger_dead, settings.trigger_sens);
+            fill(mx0, cy - mh / 2, mx0 + mw, cy + mh / 2, 0x2A3240, 1);
+            auto mark = [&](float at) {   // 0..1 along the bar
+                int x = mx0 + int(float(mw) * std::clamp(at, 0.0f, 1.0f));
+                fill(x, cy - mh, x + std::max(1, U(2)), cy + mh, PAGE_DIM, 1);
+            };
+            if (stick) {
+                int mid = mx0 + mw / 2, at = mid + int(float(mw / 2) * std::clamp(pad_live.stick, -1.0f, 1.0f));
+                bool past = std::fabs(pad_live.stick) >= dead;
+                fill(std::min(mid, at), cy - mh / 2, std::max(mid, at) + 1, cy + mh / 2, past ? GOLD_BOTTOM : 0x5A6476, 1);
+                for (float sgn : {-1.0f, 1.0f}) mark(0.5f + 0.5f * sgn * dead), mark(0.5f + 0.5f * sgn * full);
+            } else {
+                bool past = pad_live.trigger > dead;
+                fill(mx0, cy - mh / 2, mx0 + int(float(mw) * std::clamp(pad_live.trigger, 0.0f, 1.0f)), cy + mh / 2,
+                     past ? 0x4CC264 : 0x5A6476, 1);
+                mark(dead), mark(full);
             }
         }
         if ((it.id == OPT_SCALE && settings.render_scale != scale_at_launch) || (it.id == OPT_AA && settings.aa != aa_at_launch)) {

@@ -2,6 +2,7 @@
 
 #include "bindings.h"
 #include "wheel.h"
+#include "../ui/frontend_settings.h"   // steer_full_at, trigger_full_at
 
 #include <algorithm>
 #include <cmath>
@@ -13,7 +14,6 @@
 namespace {
 
 constexpr float STICK_DEAD = 0.15f;   // the menus' (and the old steering's)
-constexpr float STEER_DEAD = 0.04f;   // the steering's: Supermodel's is 3%
 constexpr float TRIGGER_DOWN = 0.35f;
 constexpr float RUMBLE_STRENGTH[4] = {0.0f, 0.45f, 0.75f, 1.0f};
 
@@ -150,13 +150,22 @@ void Gamepads::poll(int rumble, bool focused, bool menu) {
                 if (input_down(in[k])) return true;
             return false;
         };
+        // A trigger's travel as the pedal's (TRIGGER DEAD ZONE, TRIGGER SENSITIVITY): the game
+        // takes its pedals from 0x30 to 0xBF of 0xFF, so past the dead zone a trigger starts
+        // at 0x30 and is at 0xBF where trigger_full_at says. The defaults (19 %, 100 %): a
+        // trigger's travel as it is, as before these options
+        const float tdead = float(trigger_dead) / 100.0f, tfull = trigger_full_at(trigger_dead, trigger_sens);
+        auto pedal = [&](float t) {
+            constexpr float FROM = 48.0f / 255.0f, TO = 191.0f / 255.0f;
+            return t <= tdead ? 0.0f : std::min(FROM + (t - tdead) / (tfull - tdead) * (TO - FROM), 1.0f);
+        };
         auto act_pedal = [&](int a) {
             const int* in = bind_pad(a);
             float v = 0;
             for (int k = 0; k < BIND_SLOTS; k++) {
                 if (in[k] == PAD_LT || in[k] == PAD_RT) {
                     float t = std::clamp(axis(p, in[k] == PAD_LT ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER : SDL_GAMEPAD_AXIS_RIGHT_TRIGGER), 0.0f, 1.0f);
-                    v = std::max(v, t < 0.04f ? 0.0f : t);
+                    v = std::max(v, pedal(t));
                 } else if (input_down(in[k])) {
                     v = 1;
                 }
@@ -164,6 +173,8 @@ void Gamepads::poll(int rumble, bool focused, bool menu) {
             return v;
         };
 
+        st.raw_stick = std::clamp(axis(p, SDL_GAMEPAD_AXIS_LEFTX), -1.0f, 1.0f);
+        st.raw_trigger = std::clamp(std::max(axis(p, SDL_GAMEPAD_AXIS_LEFT_TRIGGER), axis(p, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)), 0.0f, 1.0f);
         if (!focused || menu) {
             st.view = st.handbrake = false;
             st.steer = st.gas = st.brake = 0;
@@ -218,8 +229,11 @@ void Gamepads::poll(int rumble, bool focused, bool menu) {
             st.start = pressed(SDL_GAMEPAD_BUTTON_START);
             st.back = pressed(SDL_GAMEPAD_BUTTON_BACK);
             // Steering: the left stick's x, straight (as Supermodel: a dead
-            // zone of a few percent, the wheel's angle following the stick's,
-            // the whole lock at the edge). SR2_STICK_CURVE=1: the response
+            // zone of a few percent, the wheel's angle following the stick's).
+            // STICK DEAD ZONE and STEERING SENSITIVITY: from the dead zone to
+            // steer_full_at the game's whole lock (80 of the 127 sent), the rest
+            // further still (nothing more to the game, as before these options:
+            // 4 %, straight to 127 at 98 %). SR2_STICK_CURVE=1: the response
             // before (a 15% dead zone, gentle near the centre, steep at the edge)
             static const bool curve = getenv("SR2_STICK_CURVE") && atoi(getenv("SR2_STICK_CURVE")) == 1;
             float sx = axis(p, SDL_GAMEPAD_AXIS_LEFTX);
@@ -229,7 +243,8 @@ void Gamepads::poll(int rumble, bool focused, bool menu) {
                 t = m < STICK_DEAD ? 0.0f : std::min((m - STICK_DEAD) / (0.95f - STICK_DEAD), 1.0f);
                 t *= 0.35f + 0.65f * t;
             } else {
-                t = m < STEER_DEAD ? 0.0f : std::min((m - STEER_DEAD) / (0.98f - STEER_DEAD), 1.0f);
+                const float dead = float(stick_dead) / 100.0f, full = steer_full_at(stick_dead, steer_sens);
+                t = m < dead ? 0.0f : std::min((m - dead) / (full - dead) * (80.0f / 127.0f), 1.0f);
             }
             st.steer = sx < 0 ? -t : t;
             // The steering's buttons (OPTIONS > CONTROLS; the d-pad by

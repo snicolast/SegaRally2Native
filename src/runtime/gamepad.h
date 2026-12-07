@@ -38,6 +38,9 @@ struct PadState {
     // car a press with it, NAME ENTRY a letter (app_input.cpp), instead of
     // the stick's angle
     int select_dir = 0;
+    // The left stick's x (-1..1) and the further pressed trigger (0..1) as they
+    // are, menus or not: OPTIONS > CONTROLS > STICK AND TRIGGERS' rows show them
+    float raw_stick = 0, raw_trigger = 0;
     bool shift_up = false, shift_down = false, view = false, handbrake = false;
 };
 
@@ -51,6 +54,9 @@ public:
     // Windows.Gaming.Input, which drives the trigger motors) instead of
     // XInput, which cannot: init() reads it (--no-trigger-rumble: off)
     bool trigger_rumble = true;
+    // OPTIONS > CONTROLS > STICK AND TRIGGERS (frontend_settings.h): the steering
+    // stick's dead zone and sensitivity, the pedal triggers' (%; app.cpp sets them)
+    int stick_dead = 4, steer_sens = 100, trigger_dead = 19, trigger_sens = 100;
     // Reads the pads. `rumble`: vibration strength, 0 off .. 3 high;
     // `focused`: the window is in front (otherwise the pads are idle);
     // `menu`: a menu has the controls, so the d-pad, the left stick and the

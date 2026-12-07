@@ -354,6 +354,8 @@ int main(int argc, char** argv) {
         options_from_settings(g_opt, ini);
         g_pad_rumble = ini.vibration;
         g_trigger_share = ini.trigger_rumble / 100.0f;
+        g_pads.stick_dead = ini.stick_dead, g_pads.steer_sens = ini.steer_sens;
+        g_pads.trigger_dead = ini.trigger_dead, g_pads.trigger_sens = ini.trigger_sens;
     }
     int exit_code = 0;
     if (!parse_options(g_opt, argc, argv, nullptr, exit_code)) return exit_code;
@@ -1399,6 +1401,8 @@ int main(int argc, char** argv) {
                     g_opt.telemetry_format = s.telemetry_format;
                     g_pad_rumble = s.vibration;
                     g_trigger_share = s.trigger_rumble / 100.0f;
+                    g_pads.stick_dead = s.stick_dead, g_pads.steer_sens = s.steer_sens;
+                    g_pads.trigger_dead = s.trigger_dead, g_pads.trigger_sens = s.trigger_sens;
                     g_max_fps = s.max_fps;
                     g_background_fps = s.background_fps;
                     presenter.set_vsync(s.vsync);
@@ -1628,6 +1632,21 @@ int main(int argc, char** argv) {
             if (moved) {
                 live_shown = {lv.on, lv.steer, lv.gas, lv.brake, lv.handbrake, lv.gear};
                 if (frontend.showing_wheel()) frontend.invalidate();
+            }
+        }
+        if (frontend.showing_controls()) {   // STICK AND TRIGGERS' rows: the pads' stick and triggers now
+            Frontend::PadLive pl;
+            for (int i = 0; i < Gamepads::MAX; i++) {
+                const PadState& ps = g_pads.pad(i);
+                if (!ps.connected) continue;
+                pl.on = true;
+                if (std::fabs(ps.raw_stick) > std::fabs(pl.stick)) pl.stick = ps.raw_stick;
+                pl.trigger = std::max(pl.trigger, ps.raw_trigger);
+            }
+            Frontend::PadLive& shown = frontend.pad_live;
+            if (pl.on != shown.on || std::fabs(pl.stick - shown.stick) > 0.004f || std::fabs(pl.trigger - shown.trigger) > 0.004f) {
+                shown = pl;
+                frontend.invalidate();
             }
         }
         if (frontend.active()) {   // OPTIONS > CONTROLS: the car's keys, or the gamepads' buttons when a pad
