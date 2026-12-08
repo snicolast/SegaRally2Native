@@ -1051,6 +1051,7 @@ int main(int argc, char** argv) {
         }
         frontend.other = other_ini;
         frontend.arcade = g_arcade_running = g_opt.arcade;
+        frontend.versus = g_opt.player != 0;   // (its settings: no EXPERIENCE section, always PC EDITION)
         g_other_settings = &frontend.other;
         frontend.aa_at_launch = s.aa;
         frontend.rt_available = renderer.ray_tracing_available();

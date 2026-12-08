@@ -63,6 +63,7 @@ public:
     // the other way round): kept as they are, saved with these (app.cpp)
     FrontendSettings other;
     bool arcade = false;    // ARCADE ORIGINAL is running: no main menu, a pause of its own
+    bool versus = false;    // a 2 PLAYERS copy: always PC EDITION, so its settings have no EXPERIENCE section
     int aa_at_launch = 0;   // anti-aliasing the renderer was started with
     int scale_at_launch = 100;   // RENDER SCALE the renderer was started with
     std::vector<std::pair<int, int>> resolutions;   // the monitor's (app.cpp, VkPresenter::display_modes)
@@ -379,6 +380,8 @@ private:
     static constexpr int RECORD_TAB_COUNT = 2;
     static const wchar_t* const RECORD_TAB_NAMES[RECORD_TAB_COUNT];
     int tab_count() const { return screen_ == Screen::Records ? RECORD_TAB_COUNT : TAB_COUNT; }
+    // The first section shown: a versus starts at DISPLAY (EXPERIENCE hidden: it is always PC EDITION)
+    int tab_first() const { return screen_ != Screen::Records && versus ? int(EXPERIENCE_TAB) + 1 : 0; }
     // Records: the rows of the open tab and the first one shown
     struct RecordRow {
         std::wstring label, detail, value;
