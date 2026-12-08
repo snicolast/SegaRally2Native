@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "../audio/audio_stream.h"   // soft_limit
 #include "minimp3.h"   // implemented in src/audio/dsb2.cpp
 
 namespace {
@@ -128,9 +129,10 @@ void MenuMusic::close() {
 }
 
 void MenuMusic::update(bool want, int volume, double) {
-    // A square-root curve so it sits a little louder in the middle: the game's
-    // volume 5 (the default) plays it at 0.71, 10 is still full
-    volume_.store(std::sqrt(std::clamp(float(volume) / 10.0f, 0.0f, 1.0f)), std::memory_order_relaxed);
+    // The same bar as the game's music (MUSIC, set_music_gain): straight with the
+    // value, so 1 is a fifth of 5 and 10 twice it. 5 (the default) plays it at 0.71,
+    // as it always did; past full scale the mix bends (soft_limit) instead of clipping
+    volume_.store(0.71f * std::clamp(float(volume), 0.0f, 10.0f) / 5.0f, std::memory_order_relaxed);
     want_.store(want, std::memory_order_relaxed);
 }
 
@@ -151,7 +153,7 @@ void MenuMusic::mix(float* out, size_t frames, int channels, int rate) {
         float* o = out + i * size_t(channels);
         for (int c = 0; c < 2; c++) {
             float v = pcm_[a * 2 + c] + (pcm_[b * 2 + c] - pcm_[a * 2 + c]) * t;
-            o[c] = std::clamp(o[c] + v * g, -1.0f, 1.0f);
+            o[c] = soft_limit(o[c] + v * g);
         }
         pos_ += step;
         if (pos_ >= double(n)) pos_ -= double(n);

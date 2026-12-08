@@ -241,6 +241,7 @@ add_executable(SegaRally2 WIN32
     src/runtime/eeprom.cpp
     src/runtime/disk_writer.cpp
     src/runtime/jtag.cpp
+    src/runtime/link_board.cpp
     src/runtime/drive_board.cpp
     third_party/z80/z80.c
     src/runtime/inputs.cpp
@@ -346,8 +347,9 @@ if(LW_TESTS)
     add_executable(audio_stream_test tests/audio_stream_test.cpp src/audio/audio_stream.cpp)
     add_executable(rom_zip_test tests/rom_zip_test.cpp src/runtime/rom_zip.cpp ${MINIZ_DIR}/miniz.c)
     add_executable(jtag_test tests/jtag_test.cpp src/runtime/jtag.cpp)
+    add_executable(link_board_test tests/link_board_test.cpp src/runtime/link_board.cpp)
     add_executable(r3d_state_test tests/r3d_state_test.cpp)
-    add_executable(menu_music_test tests/menu_music_test.cpp src/ui/menu_music.cpp)
+    add_executable(menu_music_test tests/menu_music_test.cpp src/ui/menu_music.cpp src/audio/audio_stream.cpp)
     target_include_directories(menu_music_test PRIVATE third_party/minimp3)
     add_executable(achievements_csv_test tests/achievements_csv_test.cpp src/runtime/achievements_csv.cpp src/runtime/disk_writer.cpp)
     target_include_directories(achievements_csv_test PRIVATE ${ICONS_DIR})
@@ -360,7 +362,7 @@ if(LW_TESTS)
     # save/settings.ini and the command-line options it becomes
     add_executable(settings_test tests/settings_test.cpp src/ui/frontend_settings.cpp src/runtime/settings_bridge.cpp)
     set(LW_TEST_TARGETS tilegen_test fnv_test options_test audio_stream_test rom_zip_test jtag_test r3d_state_test
-        menu_music_test achievements_csv_test disk_writer_test pack2d_test telemetry_test settings_test)
+        menu_music_test achievements_csv_test disk_writer_test pack2d_test telemetry_test settings_test link_board_test)
     foreach(t ${LW_TEST_TARGETS})
         target_include_directories(${t} PRIVATE src/video src/common src/runtime src/audio src/ui ${MINIZ_DIR})
         if(MSVC)
@@ -374,6 +376,7 @@ if(LW_TESTS)
     add_test(NAME audio_stream COMMAND audio_stream_test)
     add_test(NAME rom_zip COMMAND rom_zip_test)
     add_test(NAME jtag COMMAND jtag_test)
+    add_test(NAME link_board COMMAND link_board_test)
     add_test(NAME r3d_state COMMAND r3d_state_test)
     add_test(NAME menu_music COMMAND menu_music_test)
     add_test(NAME achievements_csv COMMAND achievements_csv_test)

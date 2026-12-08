@@ -25,6 +25,14 @@ void sr2_start_mask();                                                // START!!
 // the course's placed objects are put in the scene (the ROM's 100.0 at 0xF54D0)
 double sr2_object_distance();
 
+// The other cars (game_hooks.cpp): in the scene over the whole width of a wide
+// picture (the game tests them against its own 4:3 view), and their fuller
+// models from further away with OBJECT DISTANCE
+double sr2_car_radius(uint32_t ea);                                   // the radius' load: a car's view test starts
+double sr2_view_plane(uint32_t ea, uint32_t other, bool sideways);    // a side plane's coefficient, opened for that test
+void sr2_car_view_done();                                             // the view test's return: the test is over
+double sr2_car_model_score(uint32_t ea);                              // a model's score threshold
+
 // The Mini Game (game_hooks.cpp): the RIVIERA cones, always available
 uint32_t sr2_mini_game(uint32_t r3);
 
@@ -46,3 +54,7 @@ int sr2_select_band_centre(int place);
 // The arcade's timer features (game_hooks.cpp): the count of games its timer
 // waits for, never reached
 int32_t sr2_timer_games();
+
+// Linked cabinets (--link, link_board.h): the operator's LINK TYPE put in the
+// settings as the program starts, before it looks for the communication board
+void sr2_link_boot();

@@ -52,6 +52,8 @@ extern LARGE_INTEGER g_qpf, g_start_time;
 extern bool g_realtime;            // pace the game to real time (off with LW_FAST)
 extern std::atomic<bool> g_boot_skip;   // the power-on screens run through with nothing on screen
 extern std::atomic<int> g_arcade_entry;   // PLAY: the game runs through to the mission select with nothing on screen
+extern std::atomic<int> g_versus_entry;   // PLAY > 2 PLAYERS: the same to the linked game's selects (each copy of the program)
+extern std::atomic<bool> g_versus_auto;   // ...and after each game again, instead of the attract
 // DEBUG (menu): from SELECT GAME on to a practice race, unseen:
 // course | car << 4 | transmission << 8 (-1: none; runtime.cpp, debug_jump_frame)
 extern std::atomic<int> g_debug_jump;

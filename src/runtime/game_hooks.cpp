@@ -10,8 +10,10 @@
 #include <unordered_map>
 #include <vector>
 
+#include "link_board.h"
 #include "options.h"
 #include "ppc_rt.h"
+#include "runtime.h"
 
 extern Options g_opt;   // app.cpp
 extern std::vector<uint8_t> g_vrom, g_crom;   // runtime.cpp
@@ -298,6 +300,58 @@ double sr2_object_distance() {
     return double(std::clamp(g_opt.object_distance, 100, 400));
 }
 
+// ---- The other cars: a wide picture, and their models from further away ----
+// Each race frame 0x15FA4 gives every other car (the CPU's, a linked player's:
+// the same list, at most 8) a score with 0x4B1BC: 0 when 0x6B840 finds its
+// 6.6 m sphere outside the view's four planes (the viewport record at
+// [0x1E9500], +0x70...: z a + x b + 6.6 >= 0 for each side), else its size on
+// the screen, 4 x 6.6^2 x the view's two scales / z^2. 0x13B90 then picks
+// the model by that score: over 0.03 the full one (to some 72 m), 0.006
+// (162 m), 0.0018 (296 m), 0.0009 (418 m), and none below (0xEB538...).
+//
+// Those planes are the game's own 4:3 view (33.75 degrees each way), so in a
+// wider picture a car coming in from a side was on the screen but not in the
+// scene until it crossed the 4:3 edge: it popped in (a 32:9 half of a versus
+// shows 56 degrees each way). For the cars' test only (from the radius' load,
+// 0x15FF0, to the test's return, 0x4B22C; 0x6B840 has other callers), the
+// two side planes open to the picture's width: the slope x / z of each times
+// g_wide_view, the pair kept at its length (the 6.6 m stay metres).
+//
+// And the scores were chosen for a 496 x 384 picture: on a sharp one the
+// simpler models show from 72 m. OBJECT DISTANCE moves the four distances
+// with it (250 m: 2.5 times further; 100, ARCADE ORIGINAL's: the arcade's)
+namespace {
+bool g_car_view_test = false;   // the game thread's: a car's own view test is running
+}
+
+double sr2_car_radius(uint32_t ea) {
+    g_car_view_test = true;
+    return f2d(rd32(ea));
+}
+
+void sr2_car_view_done() {
+    g_car_view_test = false;
+}
+
+// A side plane's coefficient as 0x6B840 loads it: `ea` this one, `other` the
+// same plane's second one, `sideways` when this one multiplies x (else z)
+double sr2_view_plane(uint32_t ea, uint32_t other, bool sideways) {
+    const double mine = f2d(rd32(ea));
+    const double wide = double(g_wide_view.load());
+    if (!g_car_view_test || !(wide > 1.001)) return mine;
+    const double theirs = f2d(rd32(other));
+    const double z = sideways ? theirs : mine, x = sideways ? mine : theirs;   // z a + x b
+    const double length = std::sqrt(z * z + x * x), opened = std::sqrt(z * z * wide * wide + x * x);
+    if (!(opened > 0.0) || !std::isfinite(length / opened)) return mine;
+    return rs((sideways ? x : z * wide) * length / opened);
+}
+
+// A model's score (0xEB538...): the distances it stands for, OBJECT DISTANCE / 100 times further
+double sr2_car_model_score(uint32_t ea) {
+    const double further = sr2_object_distance() / 100.0;   // not "far": a macro of windows.h
+    return rs(f2d(rd32(ea)) / (further * further));
+}
+
 // ---- The Mini Game ---------------------------------------------------------
 // On RIVIERA (course id 4), knock down the two cones and a gap opens in the
 // wall on the next lap (0x3F62C sets +0x6B8 of the game at 0x22CF14; its
@@ -426,4 +480,16 @@ int sr2_select_band_centre(int place) {
 // would open the 30 and 120 days at once)
 int32_t sr2_timer_games() {
     return INT32_MAX;
+}
+
+// Linked cabinets (--link): the program looks for the communication board
+// right as it starts (0x79CA8, called from 0x3C) when the operator's LINK
+// TYPE (bits 22-25 of the settings word, the EEPROM's copy in RAM) is not
+// STAND ALONE. The EEPROM keeps the operator's own; a linked copy of the
+// program gets its place on the link there before the check reads it
+// (runtime.cpp keeps it so every frame, as DIFFICULTY)
+void sr2_link_boot() {
+    if (!g_link.active()) return;
+    constexpr uint32_t kSettings = 0x4A9D18;
+    wr32(kSettings, (rd32(kSettings) & ~0x03C00000u) | (uint32_t(g_link.link_type()) << 22));
 }

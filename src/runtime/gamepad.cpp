@@ -78,6 +78,8 @@ void Gamepads::open(uint32_t id) {
     st.connected = true;
     const char* name = SDL_GetGamepadName(p);
     st.name = name ? name : "Gamepad";
+    const char* path = SDL_GetGamepadPath(p);
+    st.path = path ? path : "";
     s.trigger_motors = SDL_GetBooleanProperty(SDL_GetGamepadProperties(p), SDL_PROP_GAMEPAD_CAP_TRIGGER_RUMBLE_BOOLEAN, false);
     changed_ = true;
     printf("[gamepad] %d: %s%s%s\n", i + 1, st.name.c_str(), s.trigger_motors ? " (trigger rumble)" : "",

@@ -83,8 +83,8 @@ int main() {
     CHECK(peak(out, 0, rate, 4, 2) == 0 && peak(out, 0, rate, 4, 3) == 0);
     std::fill(out.begin(), out.end(), 0.0f);
     m.mix(out.data(), rate, 4, rate);
-    CHECK(peak(out, 0, 4800, 4, 0) > 0.45f && peak(out, rate - 4800, rate, 4, 0) > 0.45f);
-    CHECK(peak(out, 0, rate, 4, 0) <= 0.51f);   // half scale stays half scale: no gain on the way
+    CHECK(peak(out, 0, 4800, 4, 0) > 0.65f && peak(out, rate - 4800, rate, 4, 0) > 0.65f);
+    CHECK(peak(out, 0, rate, 4, 0) <= 0.72f);   // 10 = twice 5, as the game's MUSIC: half scale at 1.42
 
     // The game's default volume (5) plays it at 0.71
     m.update(true, 5, 0);
@@ -92,6 +92,13 @@ int main() {
     m.mix(out.data(), rate, 4, rate);
     float half = peak(out, 0, rate, 4, 0);
     CHECK(half > 0.33f && half < 0.37f);
+
+    // The bar is straight, as the game's music: 1 is a fifth of 5
+    m.update(true, 1, 0);
+    std::fill(out.begin(), out.end(), 0.0f);
+    m.mix(out.data(), rate, 4, rate);
+    float fifth = peak(out, 0, rate, 4, 0);
+    CHECK(fifth > 0.066f && fifth < 0.076f);
 
     // Not wanted: gone in half a second, then silent
     m.update(false, 5, 0);

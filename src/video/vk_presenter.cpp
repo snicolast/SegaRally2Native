@@ -203,6 +203,17 @@ void VkPresenter::set_mode(int mode, int w, int h) {
     resized_ = true;
 }
 
+void VkPresenter::set_rect(int x, int y, int w, int h) {
+    restore_display();
+    if (!fullscreen_) GetWindowPlacement(hwnd_, &placement_);
+    SetWindowLongA(hwnd_, GWL_STYLE, GetWindowLongA(hwnd_, GWL_STYLE) & ~WS_OVERLAPPEDWINDOW);
+    SetWindowPos(hwnd_, HWND_TOP, x, y, w, h, SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+    mode_ = 1;
+    fullscreen_ = true;
+    resized_ = true;
+    printf("[display] borderless window at %d,%d, %dx%d\n", x, y, w, h);
+}
+
 RECT VkPresenter::monitor_rect() const {
     MONITORINFO mi{sizeof(mi)};
     GetMonitorInfoA(MonitorFromWindow(hwnd_, MONITOR_DEFAULTTOPRIMARY), &mi);
@@ -241,7 +252,17 @@ std::vector<std::pair<int, int>> VkPresenter::display_modes() const {
     return usual;
 }
 
-bool VkPresenter::init(const char* title, int width, int height, bool with_ngx) {
+void VkPresenter::show(bool activate) {
+    if (!hwnd_ || IsWindowVisible(hwnd_)) return;
+    if (getenv("LW_BACKGROUND"))   // (a test's: behind all the others, never the keyboard)
+        SetWindowPos(hwnd_, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    else if (activate) {
+        ShowWindow(hwnd_, SW_SHOW);
+        SetForegroundWindow(hwnd_);
+    } else ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+}
+
+bool VkPresenter::init(const char* title, int width, int height, bool with_ngx, bool hidden) {
     HINSTANCE inst = GetModuleHandleA(nullptr);
     WNDCLASSA wc{};
     wc.lpfnWndProc = wndproc;
@@ -255,15 +276,22 @@ bool VkPresenter::init(const char* title, int width, int height, bool with_ngx) 
     // Debugging aid: LW_BACKGROUND, the window behind all the others, never
     // taking the keyboard (test runs while somebody is using the computer)
     static const bool background = getenv("LW_BACKGROUND") != nullptr;
+    // Debugging aid: SR2_WINDOW_POS, the window there (e.g. -30000,0: out of sight) from the start,
+    // made there unseen and only then shown (never a moment at the usual place on the screen)
+    int at_x = CW_USEDEFAULT, at_y = CW_USEDEFAULT;
+    bool placed = false;
+    if (const char* at = getenv("SR2_WINDOW_POS")) placed = sscanf(at, "%d,%d", &at_x, &at_y) == 2;
+    if (!placed) at_x = at_y = CW_USEDEFAULT;
     hwnd_ = CreateWindowExA(background ? WS_EX_NOACTIVATE : 0, wc.lpszClassName, title,
-                            WS_OVERLAPPEDWINDOW | (background ? 0 : WS_VISIBLE), CW_USEDEFAULT, CW_USEDEFAULT,
+                            WS_OVERLAPPEDWINDOW | (background || hidden || placed ? 0 : WS_VISIBLE), at_x, at_y,
                             r.right - r.left, r.bottom - r.top, nullptr, nullptr, inst, nullptr);
     if (!hwnd_) return false;
-    if (background)
-        SetWindowPos(hwnd_, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    if (const char* at = getenv("SR2_WINDOW_POS")) {   // debugging aid: the window there (e.g. -30000,0: out of sight)
-        int x = 0, y = 0;
-        if (sscanf(at, "%d,%d", &x, &y) == 2) SetWindowPos(hwnd_, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    if (placed) SetWindowPos(hwnd_, nullptr, at_x, at_y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    if (!hidden) {
+        if (background)
+            SetWindowPos(hwnd_, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        else if (placed)
+            ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
     }
     SetWindowLongPtrA(hwnd_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
 

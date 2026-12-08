@@ -29,6 +29,7 @@ enum class PadKey { Up, Down, Left, Right, Accept, Back, TabPrev, TabNext, Page,
 struct PadState {
     bool connected = false;
     std::string name;
+    std::string path;   // where the system has it (the same in every program: a versus shares the pads out by it)
     bool start = false, back = false;   // pressed since the last poll
     // The car: left stick x or the d-pad steers (-1..1), RT / LT are the accelerator and
     // the brake (0..1, A and B too), RB / LB shift up and down (pressed

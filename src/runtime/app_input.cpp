@@ -5,12 +5,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 
 #include "app_internal.h"
 #include "bindings.h"
 #include "game_hooks.h"
 #include "inputs.h"
+#include "link_board.h"
 #include "pad_rumble.h"
 #include "runtime.h"
 #include "wheel.h"
@@ -118,17 +120,87 @@ static void poll_car_keys(Inputs& in, Down key_down) {
     in.handbrake = down(ACT_HANDBRAKE);
 }
 
+// The window has the controls: it is in front or, in a versus on one PC
+// (--versus: a copy of the program and a window a player), the other
+// player's is. There the keyboard is player 1's and the pads are shared out
+// (versus_pad_slot below)
+static bool has_focus(HWND hwnd) {
+    HWND front = GetForegroundWindow();
+    if (front == hwnd) return true;
+    if (!g_opt.player || !front) return false;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(front, &pid);
+    return g_link.cabinet_process(pid);
+}
+
+// The pad that drives that player's car in a versus: its slot, -1 none. The pads in the order of their
+// paths (the same in both copies of the program): two or more, the first is player 1's and the second
+// player 2's; one, player 2's, and player 1 has the keyboard
+static int versus_pad_slot(int player) {
+    int order[Gamepads::MAX], n = 0;
+    for (int i = 0; i < Gamepads::MAX; i++)
+        if (g_pads.pad(i).connected) order[n++] = i;
+    std::stable_sort(order, order + n, [](int a, int b) { return g_pads.pad(a).path < g_pads.pad(b).path; });
+    const int place = player == 2 ? (n >= 2 ? 1 : 0) : (n >= 2 ? 0 : -1);
+    return place >= 0 && place < n ? order[place] : -1;
+}
+
+static bool no_ffb_rumble() {   // debugging aid: SR2_NO_FFB_RUMBLE, no rumble from the car
+    static const bool no = getenv("SR2_NO_FFB_RUMBLE") != nullptr;
+    return no;
+}
+
+// A versus on one PC: player 1's copy alone drives every pad's motors (it is the one in front, which
+// Windows lets drive them, and so no two programs ever send a pad orders: SDL skips an order equal to
+// its own last one, so another program's motors could stay on). Player 2's copy leaves its car's
+// rumble in the link (poll_gamepads) and this sends it to player 2's pad. In the pause: all off
+static void versus_rumble() {
+    if (g_opt.player != 1) return;
+    static bool was_paused = false;
+    static double said = 0;
+    const bool paused = g_menu_open || g_link.paused();
+    float theirs[4];
+    g_link.take_rumble(1, theirs);   // (taken in the pause too: nothing old comes after it)
+    if (paused) {
+        g_pad_motor[0] = g_pad_motor[1] = 0.0f;
+        g_trigger_rumble[0] = g_trigger_rumble[1] = 0.0f;
+        const double now = qpc_seconds();
+        if (!was_paused || now - said > 0.5) {   // (said again now and then)
+            said = now;
+            for (int i = 0; i < Gamepads::MAX; i++)
+                if (g_pads.pad(i).connected) {
+                    g_pads.rumble(i, 0.0f, 0.0f, 0);
+                    g_pads.rumble_triggers(i, 0.0f, 0.0f, 0);
+                }
+            if (!was_paused) printf("[versus] the pause: every pad's motors off\n");
+        }
+    } else if (!no_ffb_rumble()) {
+        const int other = versus_pad_slot(2);
+        if (other >= 0) {
+            if (theirs[0] > 0.08f || theirs[1] > 0.08f) g_pads.rumble(other, theirs[0], theirs[1], 60);
+            if (theirs[2] > 0.05f || theirs[3] > 0.05f) g_pads.rumble_triggers(other, theirs[2], theirs[3], 60);
+        }
+    }
+    was_paused = paused;
+}
+
 // Keyboard (only while the window is active): 5 = coin, 1 = start (6 / 2 the
 // second pair), F2 = test, F3 = service, and the car's keys
 void poll_keyboard(HWND hwnd) {
     Inputs& in = g_inputs;
     // Scripted input (--auto) and the unseen run to SELECT GAME take over the controls
     bool scripted = !g_auto.events.empty() || g_arcade_entry;
-    if (GetForegroundWindow() != hwnd || scripted) {
+    if (!has_focus(hwnd) || scripted) {
         if (!scripted) in.release_car();   // in the background: nothing stays held
         return;
     }
     auto down = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
+    if (g_opt.player >= 2) {   // a versus' second player: no keyboard, the pad adds its own after this
+        in.test = in.service = false;
+        in.coin[0] = in.coin[1] = in.start[0] = in.start[1] = false;
+        poll_car_keys(in, [](int) { return false; });
+        return;
+    }
     if (g_menu_open) {
         in.test = in.service = false;
         in.coin[0] = in.coin[1] = in.start[0] = in.start[1] = false;
@@ -151,8 +223,9 @@ void poll_keyboard(HWND hwnd) {
 // pause menu; the wheel's coin and start buttons do the same. Returns true
 // when a pad or the wheel asks for it
 bool poll_gamepads(HWND hwnd) {
-    bool focused = GetForegroundWindow() == hwnd;
+    bool focused = has_focus(hwnd);
     g_pads.poll(g_pad_rumble, focused, g_menu_open);
+    versus_rumble();
     if (!focused || g_menu_open || !g_auto.events.empty()) return false;
     Inputs& in = g_inputs;
     auto keyboard_steer = [&] { return (float(in.steer) - 128.0f) / 127.0f; };
@@ -171,6 +244,20 @@ bool poll_gamepads(HWND hwnd) {
         start_due = -1;
     }
     auto start = [&] {
+        if (g_opt.player) {
+            // A versus: in the attract START is the entry for both players (a coin first, and the
+            // other copy of the program told to do the same). In a game it is the pause where
+            // player 1's copy has the menus (asked of it from player 2's); else the cabinet's START
+            if (g_in_attract) {
+                g_link.request_entry();
+                if (g_opt.free_play != 1) press_coin();
+                start_due = qpc_seconds() + 0.5;
+            } else if (g_opt.menu) pause = true;
+            else if (g_link.host_menu()) {
+                if (!g_link.paused()) g_link.request_pause();
+            } else press_start();
+            return;
+        }
         if (g_opt.arcade) {
             if (!g_wants_start) pause = true;
             else if (g_opt.free_play != 1 && g_in_attract) {
@@ -186,7 +273,11 @@ bool poll_gamepads(HWND hwnd) {
             pause = true;
         }
     };
-    if (const WheelState& w = wheel_state(); w.connected) {
+    if (g_opt.player && g_link.take_entry_request() && g_in_attract) {   // the other player's START in the attract
+        if (g_opt.free_play != 1) press_coin();
+        start_due = qpc_seconds() + 0.5;
+    }
+    if (const WheelState& w = wheel_state(); w.connected && g_opt.player < 2) {   // (a versus: the wheel is player 1's)
         if (std::fabs(w.steer) >= std::fabs(keyboard_steer())) in.steer = adc(128.0f + 127.0f * w.steer);
         in.accel = std::max(int(in.accel), adc(255.0f * w.gas));
         in.brake = std::max(int(in.brake), adc(255.0f * w.brake));
@@ -199,9 +290,21 @@ bool poll_gamepads(HWND hwnd) {
         if (w.start) start();
     }
     bool driver = true;   // the first connected pad is the driver's
+    int versus_slot = -1;   // a versus: this player's pad, the only one this copy of the program listens to
+    if (g_opt.player) {
+        versus_slot = versus_pad_slot(g_opt.player);
+        static int said = -2;
+        if (versus_slot != said) {
+            said = versus_slot;
+            if (versus_slot >= 0) printf("[versus] player %d drives with pad %d (%s)\n", g_opt.player, versus_slot + 1, g_pads.pad(versus_slot).name.c_str());
+            else printf(g_opt.player == 1 ? "[versus] player 1 drives with the keyboard (no pad for it)\n"
+                                          : "[versus] player 2 has no pad: connect one\n");
+        }
+    }
     for (int i = 0; i < Gamepads::MAX; i++) {
         const PadState& pad = g_pads.pad(i);
         if (!pad.connected) continue;
+        if (g_opt.player && i != versus_slot) continue;
         if (driver) {
             if (int car = g_car_select; car >= 0) {   // SELECT CAR: a car a press (d-pad or stick)
                 static CarSelectSteer select;
@@ -218,14 +321,18 @@ bool poll_gamepads(HWND hwnd) {
             if (pad.shift_down) in.gear = std::max(int(in.gear) - 1, 1);
             if (pad.view) in.view = true;
             if (pad.handbrake) in.handbrake = true;
-            static const bool no_ffb = getenv("SR2_NO_FFB_RUMBLE") != nullptr;
-            if (!no_ffb) {   // the rumble from the player's car (pad_rumble.cpp)
+            if (!no_ffb_rumble() && !(g_opt.player && g_link.paused())) {   // the rumble from the player's car (pad_rumble.cpp)
                 float lo = g_pad_motor[0].exchange(0.0f), hi = g_pad_motor[1].exchange(0.0f);
-                if (lo > 0.08f || hi > 0.08f) g_pads.rumble(i, lo, hi, 60);
                 // and the triggers' own
                 float tl = g_trigger_rumble[0].exchange(0.0f), tr = g_trigger_rumble[1].exchange(0.0f);
                 tl *= g_trigger_share, tr *= g_trigger_share;
-                if (tl > 0.05f || tr > 0.05f) g_pads.rumble_triggers(i, tl, tr, 60);
+                if (g_opt.player == 2) {   // a versus' second player: player 1's copy sends it (versus_rumble)
+                    const float v[4] = {lo, hi, tl, tr};
+                    g_link.add_rumble(v);
+                } else {
+                    if (lo > 0.08f || hi > 0.08f) g_pads.rumble(i, lo, hi, 60);
+                    if (tl > 0.05f || tr > 0.05f) g_pads.rumble_triggers(i, tl, tr, 60);
+                }
             }
             driver = false;
         }

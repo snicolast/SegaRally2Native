@@ -29,7 +29,8 @@ public:
     enum class Action { None, StartArcade, Resume, Quit, ToggleFullscreen, SettingsChanged,
                         QuitToMenu, StartDebug, DisplayChanged, Restart,
                         WheelRow, WheelCancel, WheelChoose, WheelClear,
-                        BindRow, BindKey, BindClear, CancelPlay };   // BindRow / BindClear: CONTROLS' key row bind_row; BindKey: bind_vk pressed while it listens   // WheelRow: WHEEL tab row wheel_row, with wheel_dir   // Restart: RESTART NOW   // DisplayChanged: MODE / RESOLUTION to the window
+                        BindRow, BindKey, BindClear, CancelPlay,
+                        StartVersus };   // StartVersus: PLAY > 2 PLAYERS (app.cpp: the game starts again as a versus)     // BindRow / BindClear: CONTROLS' key row bind_row; BindKey: bind_vk pressed while it listens   // WheelRow: WHEEL tab row wheel_row, with wheel_dir   // Restart: RESTART NOW   // DisplayChanged: MODE / RESOLUTION to the window
 
     bool init(const std::string& font_dir);
     void shutdown();
@@ -126,6 +127,10 @@ public:
     // LOADING in PLAY's place, nothing to choose; Esc (the pad's B or BACK,
     // the right button) gives it up (Action::CancelPlay, app.cpp)
     bool starting = false;
+    // The same look while the game restarts into or out of a versus (app.cpp's curtain):
+    // its hint instead of the usual one, and a bar of how far the new copy has got (0..1; < 0 none)
+    std::wstring loading_hint;
+    float loading_progress = -1;
 
     // DEBUG (testing): a practice race of any course with any car. StartDebug
     // reads debug_choice = course | car << 4 | transmission << 8 (runtime.cpp, debug_jump_frame)
@@ -152,7 +157,7 @@ public:
 private:
     enum Id {
         PLAY, OPTIONS, QUIT, BACK, RESUME, SETTINGS, QUIT_TO_MENU, TABS,
-        RECORDS, ARCADE, GHOST,   // ARCADE, GHOST: PLAY's page
+        RECORDS, ARCADE, GHOST, VERSUS,   // ARCADE, GHOST, VERSUS: PLAY's page
         PAUSE_CREDIT, PAUSE_QUIT, PAUSE_RESTORE, PC_EDITION,   // ARCADE ORIGINAL's pause: FREE PLAY / COIN, QUIT GAME,
                                                                // RESTORE ORIGINAL, BACK TO PC EDITION
         REC_ROW,                  // a row of RECORDS (nothing to change)

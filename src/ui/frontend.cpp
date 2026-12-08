@@ -223,6 +223,7 @@ std::vector<Frontend::Item> Frontend::items() const {
     }
     case Screen::Play:
         return {{ARCADE, L"ARCADE CLASSIC", L"", L"The original arcade game"},
+                {VERSUS, L"2 PLAYERS", L"EXPERIMENTAL", L"Split screen on this PC: the arcade's link play, a half of the screen each"},
                 {GHOST, L"GHOST RACE", L"COMING SOON", L"Race against your own best lap (coming soon)", false},
                 {BACK, L"BACK", L"", L"Return to the main menu"}};
     case Screen::Debug: {
@@ -570,6 +571,7 @@ void Frontend::activate(const Item& it, int dir) {
     case OPT_HUD_AREA: settings.hud_43 = !settings.hud_43; push(Action::SettingsChanged); break;
     case OPT_ARCADE_ASPECT: arcade_side().aspect = (arcade_side().aspect + dir + 5) % 5; push(Action::SettingsChanged); break;
     case GHOST: break;                               // coming soon
+    case VERSUS: push(Action::StartVersus); break;   // the game starts again as two linked copies (app.cpp)
     case OPTIONS: options_from_pause_ = false; tab_ = 0; open(Screen::Options); selected_ = 1; break;
     case RECORDS: tab_ = 0; open(Screen::Records); selected_ = 1; break;
     case REC_ROW: break;   // a record: nothing to change
@@ -3130,13 +3132,21 @@ bool Frontend::draw(int w, int h, std::vector<uint32_t>& out) {
         dirty_ = true;
     };
     if (starting) {   // LOADING (as Virtua Cop 2's): the main menu's look, LOADING where PLAY was
-        const std::wstring hint = screen_ == Screen::Debug ? L"DEBUG: the game goes on to the practice race"
-                                                           : L"The credit goes in and the game starts: pick your race";
+        const std::wstring hint = !loading_hint.empty()      ? loading_hint
+                                  : screen_ == Screen::Debug ? L"DEBUG: the game goes on to the practice race"
+                                                             : L"The credit goes in and the game starts: pick your race";
         const Screen keep_screen = screen_;
         const int keep = selected_;
         screen_ = Screen::Main, selected_ = 0;
         draw_side_menu({{PLAY, L"LOADING", L"", hint}});
         screen_ = keep_screen, selected_ = keep;
+        if (loading_progress >= 0) {   // how far it has got: a thin bar under the logo's column, near the bottom
+            const int cx = int(w_ - LOGO_FROM_RIGHT * u_), half = U(300), y0 = h_ - U(150), y1 = y0 + U(6);
+            const int x1 = cx - half + int(2 * half * std::clamp(loading_progress, 0.0f, 1.0f));
+            fill(cx - half, y0, cx + half, y1, 0x000000, 0.45f);
+            fill(cx - half, y0, x1, y1, GOLD_BOTTOM, 1.0f);
+            fill(cx - half, y0, x1, y0 + std::max(1, U(2)), GOLD_TOP, 1.0f);
+        }
         hit_.clear();   // (nothing to click)
         values_.clear();
         dirty_ = true;   // its light moves: drawn again every refresh

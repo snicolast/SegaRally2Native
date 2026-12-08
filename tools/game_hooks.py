@@ -97,6 +97,26 @@ _set([0x3E85C], ["c.r[3] = sr2_course_sound(c.r[9] + c.r[0]);"])       # lwzx r3
 # (0x5D888, lfs f0 of 0xF54DC). Both take the option (game_hooks.cpp)
 _set([0x5D7EC, 0x5D96C], ["c.f[0].d = sr2_object_distance();"])
 
+# The other cars in a wide picture (game_hooks.cpp): 0x15FA4 scores each one
+# with 0x4B1BC, whose view test (0x6B840: a 6.6 m sphere against the view's
+# planes, z a + x b + r >= 0) is the game's own 4:3 view. From the radius'
+# load (lfs f1, -0x48C8(r27)) to the test's end the two side planes'
+# coefficients are opened to the picture's width (f12 = z, f11 = x)
+_set([0x15FF0], ["c.f[1].d = sr2_car_radius(c.r[27] - 0x48C8);"])
+_set([0x6B850], ["c.f[13].d = sr2_view_plane(c.r[9] + 0x30, c.r[9] + 0x34, false);"])   # lfs f13, 0x30(r9): z's
+_set([0x6B85C], ["c.f[0].d = sr2_view_plane(c.r[9] + 0x34, c.r[9] + 0x30, true);"])     # lfs f0, 0x34(r9): x's
+_set([0x6B87C], ["c.f[0].d = sr2_view_plane(c.r[9] + 0x40, c.r[9] + 0x44, false);"])    # lfs f0, 0x40(r9): z's
+_set([0x6B884], ["c.f[13].d = sr2_view_plane(c.r[9] + 0x44, c.r[9] + 0x40, true);"])    # lfs f13, 0x44(r9): x's
+# The test is over once 0x6B840 returns (cmpwi r3, 0 at 0x4B22C): every way
+# out of 0x4B1BC passes there (0.0 out of the view, 1.0 very near, 4.0 x ...)
+_set([0x4B22C], ["cmps(c, 1, int32_t(c.r[3]), 0);", "sr2_car_view_done();"])
+# and their models by that score (0x13B90: lfs f0 of 0xEB538, 0xEB53C, 0xEB540,
+# 0xEB544, r9 = 0xF0000): further away with OBJECT DISTANCE
+_set([0x140F4], ["c.f[0].d = sr2_car_model_score(c.r[9] - 0x4AC8);"])
+_set([0x14278], ["c.f[0].d = sr2_car_model_score(c.r[9] - 0x4AC4);"])
+_set([0x14390], ["c.f[0].d = sr2_car_model_score(c.r[9] - 0x4AC0);"])
+_set([0x14460], ["c.f[0].d = sr2_car_model_score(c.r[9] - 0x4ABC);"])
+
 # The Mini Game (docs/game_ram.md): on RIVIERA, knock down the two cones and a
 # gap opens in the wall on the next lap. The arcade only had it 30 days after
 # the board's 100th game (0x4BDA8, the timer features), which never came in
@@ -164,3 +184,9 @@ _set([0x45228], ["c.r[9] = 0x004B0000;", "sr2_start_mask();"])
 # arcade's own hidden view over them: it never starts (cmpwi r0, 0x63 in
 # 0x4BE60 made false)
 _set([0x4BF00], ["cmps(c, 1, int32_t(c.r[0]), sr2_timer_games());"])
+
+# Linked cabinets (--link, src/runtime/link_board.h): 0x79CA8, the program's
+# first look at the communication board (li r0, 0 before it clears the board's
+# error and tests its RAM, 0x79318, which reads the LINK TYPE): the linked
+# copy's place on the link is put in the settings there (game_hooks.cpp)
+_set([0x79CE0], ["c.r[0] = uint32_t(0);", "sr2_link_boot();"])

@@ -23,7 +23,11 @@ public:
 
     // with_ngx: also enables the Vulkan extensions NVIDIA's NGX features (DLSS,
     // DLAA) need: their list is fixed at device creation
-    bool init(const char* title, int width, int height, bool with_ngx = false);
+    // hidden: the window is made unseen, for show() once it is in place and drawn
+    // (a versus: both halves appear at once, already there, instead of a window that moves)
+    bool init(const char* title, int width, int height, bool with_ngx = false, bool hidden = false);
+    void show(bool activate);   // a hidden window (init) on screen; activate: in front, with the keyboard
+    bool shown() const { return hwnd_ && IsWindowVisible(hwnd_); }
     void shutdown();
 
     // Processes window messages; returns false once it is closed
@@ -47,6 +51,9 @@ public:
     // the window stays as it is, a mode is only checked with Windows (CDS_TEST)
     void set_mode(int mode, int w, int h);
     int mode() const { return mode_; }
+    // A borderless window at that place of the desktop (a versus on one PC:
+    // a window a player, one above the other)
+    void set_rect(int x, int y, int w, int h);
     // VSYNC: on, FIFO (no tearing); off, MAILBOX if the driver has it, else
     // IMMEDIATE (less latency, may tear without G-SYNC / FreeSync)
     // ADAPTIVE: FIFO_RELAXED (a late picture goes out at once), FIFO without it

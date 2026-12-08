@@ -88,6 +88,13 @@ struct Options {
     int aim_x = 128, aim_y = 128;
     std::string diff;                // --diff FN@FRAME
     std::vector<std::string> traces; // --trace A,B,... (each occurrence)
+    // Linked cabinets (link_board.h), a copy of the program each: experimental
+    std::string link;                // --link N/M: this is cabinet N (1 the MASTER) of M on the link
+    std::string link_name = "sr2link";   // --link-name: the link's name, the same in every copy
+    // Versus on one PC (experimental): two linked copies of the program, a window each
+    bool versus = false;             // --versus: this copy is player 1 and starts player 2's (app.cpp)
+    int player = 0;                  // --player N: this copy is player N of a versus (1, 2); 0: not one
+    std::string window_rect;         // --window X,Y,W,H: a borderless window at that place of the desktop
 };
 
 // Handler for options the table does not know (a module with options of its

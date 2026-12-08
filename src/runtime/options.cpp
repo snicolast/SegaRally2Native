@@ -162,6 +162,13 @@ const std::vector<Entry>& table() {
              "save the state before and after FN on that frame (tools/diff_unicorn.py)"),
         custom("--trace", "A,B,...", "count the calls to those functions (hex addresses)", false,
                [](Options& o, const char* v) { o.traces.push_back(v); }),
+        text("--link", "N/M", &Options::link,
+             "linked cabinets (experimental): this copy is cabinet N of M, 1 the MASTER", true),
+        text("--link-name", "NAME", &Options::link_name, "the link's name, the same in every copy (sr2link)"),
+        flag("--versus", &Options::versus,
+             "versus on this PC (experimental): two linked copies of the game, a window each, one above the other", true),
+        num("--player", &Options::player, "this copy is player N of a versus (--versus starts player 2's by itself)", true),
+        text("--window", "X,Y,W,H", &Options::window_rect, "a borderless window at that place of the desktop"),
     };
     return t;
 }
