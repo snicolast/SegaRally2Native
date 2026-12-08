@@ -213,6 +213,31 @@ void LinkBoard::join() {
     joined_ = true;
 }
 
+LinkBoard::Call LinkBoard::claim_call(uint16_t key, uint64_t now_ms) {
+    if (!shared_) return Call::Say;
+    auto recent = [&](uint64_t c, uint64_t within) {   // (a time a moment after now: the other copy read the clock later)
+        const uint64_t t = c >> 24;
+        return c != 0 && (t >= now_ms || now_ms - t < within);
+    };
+    auto other_said = [&](uint64_t c) { return int((c >> 16) & 0xFF) != node_ && uint16_t(c) == key && recent(c, SAME_CALL_MS); };
+    const uint64_t mine = (now_ms & 0xFFFFFFFFFFull) << 24 | uint64_t(node_) << 16 | key;
+    // call_last orders two copies saying the same call at the same moment: the second
+    // one's exchange fails, it looks again and sees the first one's
+    uint64_t last = shared_->call_last.load();
+    for (;;) {
+        if (other_said(last)) return Call::Skip;
+        for (int j = 0; j < nodes_; j++)
+            if (j != node_ && other_said(shared_->node[j].call.load())) return Call::Skip;
+        if (shared_->call_last.compare_exchange_weak(last, mine)) break;
+    }
+    shared_->node[node_].call = mine;
+    for (int j = 0; j < nodes_; j++) {
+        const uint64_t c = shared_->node[j].call.load();
+        if (j != node_ && uint16_t(c) != key && recent(c, TALKING_MS)) return Call::Quiet;
+    }
+    return Call::Say;
+}
+
 void LinkBoard::leave() {
     if (!joined_) return;
     shared_->node[node_].joined = 0;   // (its last block stays for whoever is still reading it)

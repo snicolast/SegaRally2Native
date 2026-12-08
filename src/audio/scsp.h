@@ -29,6 +29,11 @@ public:
 
     void midi_in(uint8_t b);
     bool midi_pending() const { return midi_r_ != midi_w_; }
+    uint32_t midi_taken() const { return midi_taken_; }   // bytes the 68000 has read (or the full FIFO dropped) so far
+
+    // Slots keyed on in the next `samples` play at `gain` for up to `hold` samples (a versus:
+    // the co-driver call said while the other player's is still being said; SoundBoard::quiet_next)
+    void quiet_new_slots(float gain, int samples, int hold) { quiet_gain_ = gain, quiet_window_ = samples, quiet_hold_ = hold; }
 
 private:
     enum EgState { ATTACK, DECAY1, DECAY2, RELEASE };
@@ -78,6 +83,12 @@ private:
     uint8_t midi_fifo_[256] = {};
     uint8_t midi_r_ = 0, midi_w_ = 0;
     uint32_t midi_dropped_ = 0;   // bytes lost to a full FIFO (diagnostics)
+    uint32_t midi_taken_ = 0;
+    // quiet_new_slots: the window still open, and each slot's gain and the samples it lasts
+    float quiet_gain_ = 1.0f;
+    int quiet_window_ = 0, quiet_hold_ = 0;
+    float slot_gain_[32] = {};
+    int slot_quiet_[32] = {};
     int monitor_slot_ = 0;
 
     // DSP

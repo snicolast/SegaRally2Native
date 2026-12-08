@@ -43,6 +43,7 @@ struct LinkShared {
         std::atomic<uint32_t> entered;   // a versus from the menu: this copy is at the linked game's selects (versus_entry_frame)
         std::atomic<uint32_t> rumble[4];  // a versus on one PC: this player's pad motors (low, high, left and right
                                           // trigger, 0..65535), the strongest since player 1's copy last took them
+        std::atomic<uint64_t> call;      // a versus on one PC: this copy's last spoken call (claim_call: ms << 24 | node << 16 | MIDI bytes 2-3)
         uint8_t block[2][MAX_BLOCK];     // the last two of them (seq & 1)
     };
     Node node[MAX_NODES];
@@ -52,6 +53,7 @@ struct LinkShared {
     std::atomic<uint32_t> pause_requests;   // a player without the menus asked for the pause (a count)
     std::atomic<uint32_t> entry_requests;   // a player pressed START in the attract: everybody joins (a count)
     std::atomic<uint32_t> settings_changes; // the copy with the menus saved its options: the others read them again (a count)
+    std::atomic<uint64_t> call_last;        // the last call any copy claimed (claim_call), as Node.call
 };
 
 class LinkBoard {
@@ -122,6 +124,13 @@ public:
     void settings_changed() { if (shared_) settings_seen_ = ++shared_->settings_changes; }
     bool take_settings_change();
     uint32_t exchanges() const { return seq_; }   // blocks exchanged since the link came up
+    // A versus on one PC: the co-drivers (and the announcer) of the copies would talk over each
+    // other. A spoken call (MIDI a0 17/18/19 xx: key = its bytes 2-3) the other copy has just
+    // said too is said once (Skip); another call while the other copy's is still being said
+    // goes quieter (Quiet). now_ms: a clock all the copies share (steady_clock)
+    enum class Call { Say, Quiet, Skip };
+    static constexpr uint64_t SAME_CALL_MS = 1200, TALKING_MS = 1200;
+    Call claim_call(uint16_t key, uint64_t now_ms);
 
 private:
     void write_reg(uint32_t reg, uint16_t v);

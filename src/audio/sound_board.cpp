@@ -149,6 +149,10 @@ void SoundBoard::run_frame(double frame_hz) {
     auto t_scsp = std::chrono::steady_clock::now();
     for (int i = 0; i < samples; i++) {
         float* f = &buffer_[size_t(i) * AudioStream::kInChannels];
+        if (quiet_pending_ && int32_t(scsp_[0].midi_taken() - quiet_at_) >= 0) {   // (quiet_next: the 68000 has the message)
+            quiet_pending_ = false;
+            for (Scsp& chip : scsp_) chip.quiet_new_slots(quiet_gain_, 44100 / 20, quiet_hold_);   // the notes it starts within 50 ms
+        }
         scsp_[0].render(f[0], f[1]);
         scsp_[1].render(f[2], f[3]);
         for (int c = 0; c < AudioStream::kInChannels; c++) f[c] *= c < 2 ? scale : scale * rear_gain_;

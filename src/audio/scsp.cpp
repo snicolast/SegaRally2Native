@@ -193,6 +193,7 @@ void Scsp::midi_in(uint8_t b) {
     // leave a note hanging)
     if (uint8_t(midi_w_ + 1) == midi_r_) {
         midi_dropped_++;
+        midi_taken_++;   // (gone all the same: SoundBoard counts it as read)
         return;
     }
     midi_fifo_[midi_w_++] = b;
@@ -206,7 +207,7 @@ uint16_t Scsp::read16(uint32_t off) {
         int w = (off - 0x400) >> 1;
         if (w == C_MIDI) {   // reading MIDI-in pops the FIFO
             uint16_t v = uint16_t((common_[C_MIDI] & 0xFF00) | midi_fifo_[midi_r_]);
-            if (midi_r_ != midi_w_) midi_r_++;
+            if (midi_r_ != midi_w_) midi_r_++, midi_taken_++;
             return v;
         }
         if (w == C_MONITOR) {
@@ -409,6 +410,8 @@ void Scsp::start_slot(int s) {
     update_slot_rates(s, true);
     sl.level = 0x17F << 16;
     sl.state = ATTACK;
+    slot_quiet_[s] = quiet_window_ > 0 ? quiet_hold_ : 0;   // (quiet_new_slots)
+    slot_gain_[s] = quiet_gain_;
     update_lfo(s);
     if (sndlog()) {
         int chip = master_ ? 0 : 1;
@@ -676,10 +679,15 @@ void Scsp::dsp_step() {
 void Scsp::render(float& left, float& right) {
     const Tables& t = tables();
     int32_t l = 0, r = 0;
+    if (quiet_window_ > 0) quiet_window_--;
     for (int s = 0; s < 32; s++) {
         int32_t sample = slot_sample(s);
         stack_ptr_ = (stack_ptr_ + 1) & 63;
         if (!slots_[s].active && sample == 0) continue;
+        if (slot_quiet_[s] > 0) {   // (quiet_new_slots: the other player's co-driver is talking)
+            slot_quiet_[s]--;
+            sample = int32_t(float(sample) * slot_gain_[s]);
+        }
         uint16_t w6 = sreg(s, 6), w10 = sreg(s, 10), w11 = sreg(s, 11);
         int tl = w6 & 0xFF;
         int disdl = (w11 >> 13) & 7, dipan = (w11 >> 8) & 0x1F;

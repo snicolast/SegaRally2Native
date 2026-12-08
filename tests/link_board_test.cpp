@@ -130,7 +130,35 @@ static void run(int nodes, int frames, int stopper) {
     else CHECK(broken == 0);
 }
 
+// The co-drivers of a versus on one PC (claim_call): the same call twice within
+// SAME_CALL_MS is said once; another call while the other copy's is said goes quieter
+static void calls() {
+    using C = LinkBoard::Call;
+    auto shared = std::make_unique<LinkShared>();
+    auto a = std::make_unique<LinkBoard>(), b = std::make_unique<LinkBoard>();
+    a->attach(shared.get(), 0, 2);
+    b->attach(shared.get(), 1, 2);
+    const uint64_t t = 1000000;
+    CHECK(a->claim_call(0x1805, t) == C::Say);          // nobody talking
+    CHECK(b->claim_call(0x1805, t + 300) == C::Skip);   // the same call, 0.3 s later: once
+    CHECK(b->claim_call(0x1906, t + 500) == C::Quiet);  // another call while a's is said
+    CHECK(a->claim_call(0x1805, t + 600) == C::Quiet);  // a's own call again (its next lap, say): said, b talks
+    CHECK(a->claim_call(0x1906, t + 700) == C::Skip);   // b said it just now
+    CHECK(b->claim_call(0x1805, t + 5000) == C::Say);   // much later: said, nobody talking
+    CHECK(a->claim_call(0x1805, t + 4990) == C::Skip);  // (a clock read a moment earlier than the other copy's)
+    // the same call from both at the same moment: exactly one says it
+    for (int round = 0; round < 200; round++) {
+        const uint64_t at = t + 100000 + uint64_t(round) * 10000;
+        std::atomic<int> said{0};
+        std::thread ta([&] { said += a->claim_call(0x1700, at) != C::Skip; });
+        std::thread tb([&] { said += b->claim_call(0x1700, at) != C::Skip; });
+        ta.join(), tb.join();
+        CHECK(said == 1);
+    }
+}
+
 int main() {
+    calls();
     run(2, 400, -1);
     run(3, 300, -1);
     run(4, 300, -1);

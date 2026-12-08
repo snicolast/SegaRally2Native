@@ -449,6 +449,54 @@ uint8_t dev_read8(uint32_t a) {
     return *dev_ptr(a);
 }
 
+// A versus on one PC: both copies play the race's sounds, so when the cars are
+// close both co-drivers say the same call at nearly the same time. The spoken
+// calls are the sound commands a0 17 xx (the first word and the announcer), a0 18 xx
+// (right-hand calls) and a0 19 xx (left-hand ones) (table 0xE2C4C, three MIDI bytes
+// per sound; fn_00001788 sends them). Such a message is held until its three bytes
+// are in, then LinkBoard::claim_call says whether it is said, said once (the other
+// copy said the same just now) or said quieter (the other copy is still talking)
+static void midi_out(uint8_t v) {
+    static uint8_t held[3];
+    static int n_held = 0;
+    static uint32_t said_once = 0, quieter = 0;
+    if (!g_opt.player || !g_link.active()) {
+        g_sound.midi_write(v);
+        return;
+    }
+    auto flush = [&] {
+        for (int i = 0; i < n_held; i++) g_sound.midi_write(held[i]);
+        n_held = 0;
+    };
+    if (v & 0x80) {   // a new message
+        flush();
+        if (v == 0xA0) held[n_held++] = v;
+        else g_sound.midi_write(v);
+        return;
+    }
+    if (n_held == 0) {
+        g_sound.midi_write(v);
+        return;
+    }
+    held[n_held++] = v;
+    if (n_held == 2 && (v < 0x17 || v > 0x19)) flush();   // not a spoken call
+    if (n_held < 3) return;
+    const uint64_t now_ms = uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                         std::chrono::steady_clock::now().time_since_epoch()).count());
+    switch (g_link.claim_call(uint16_t(held[1] << 8 | held[2]), now_ms)) {
+    case LinkBoard::Call::Skip:
+        n_held = 0;
+        if (++said_once % 20 == 1) printf("[versus] the co-driver: a call the other player's said just now, said once (%u)\n", unsigned(said_once));
+        return;
+    case LinkBoard::Call::Quiet:
+        g_sound.quiet_next(0.3f, 2.0f);
+        if (++quieter % 20 == 1) printf("[versus] the co-driver: a call while the other player's talks, quieter (%u)\n", unsigned(quieter));
+        break;
+    case LinkBoard::Call::Say: break;
+    }
+    flush();
+}
+
 void dev_write8(uint32_t a, uint8_t v) {
     a = io_addr(a);
     if ((a >> 20) == 0xC00 && g_link.active()) {
@@ -474,7 +522,7 @@ void dev_write8(uint32_t a, uint8_t v) {
     if (a == 0xF1180010) g_irq_state &= ~v;   // tilegen IRQ acknowledge register (LE low byte)
     if (a == 0xF0080000) {   // MIDI byte to the sound board
         g_irq_state &= ~0x40;
-        g_sound.midi_write(v);
+        midi_out(v);   // (a versus: one co-driver at a time)
         // Debugging aid: SR2_MIDI_LOG=file writes the bytes, a line per frame
         // with the select step (0x22435C) and the round (0x22CF48)
         static FILE* midi_log = getenv("SR2_MIDI_LOG") ? fopen(getenv("SR2_MIDI_LOG"), "w") : nullptr;
