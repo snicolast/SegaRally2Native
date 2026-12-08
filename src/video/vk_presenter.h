@@ -16,6 +16,7 @@
 #define VK_USE_PLATFORM_WIN32_KHR
 #endif
 #include "volk.h"
+#include "wait_picture.h"
 
 class VkPresenter {
 public:
@@ -80,6 +81,25 @@ public:
     uint32_t find_memory(uint32_t type_bits, VkMemoryPropertyFlags flags) const;
     // A shader module from SPIR-V (the spv_* arrays glslang writes); VK_NULL_HANDLE if it fails
     VkShaderModule shader_module(const uint32_t* code, size_t bytes) const;
+    // Compiled pipelines kept between runs, in the file the owner names
+    // before init() (none: kept for this run alone): every
+    // vkCreateGraphicsPipelines goes through it. save_pipeline_cache() writes
+    // the file if it grew (after start-up and from shutdown())
+    void set_pipeline_cache_file(std::string path) { pipeline_cache_file_ = std::move(path); }
+    VkPipelineCache pipeline_cache() const { return pipeline_cache_; }
+    void save_pipeline_cache();
+    // Whether the pipelines of these shaders were compiled in an earlier run
+    // and are in the file (shaders: a number that changes when they do, the
+    // renderer's hash of its SPIR-V). The file is then kept for them: the
+    // number goes beside it (<file>.for) the next time it is saved
+    bool pipelines_kept(uint64_t shaders);
+    // The window while the program has no picture of its own yet
+    // (wait_picture.h): the game's mark on a dark ground, shown at once;
+    // under it a line (null: none) and a bar filled up to `done` (0 to 1;
+    // negative: none). init() shows the mark alone; whoever then takes long
+    // says why (the renderer: "Compiling shaders"). It stays until the
+    // owner's first frame()
+    void show_wait(const char* line = nullptr, float done = -1.0f);
     VkImage current_image() const { return current_image_; }   // the swapchain image frame() is recording
     // Runs one-off commands (initial uploads) and waits
     void run_once(const std::function<void(VkCommandBuffer)>& fn);
@@ -141,6 +161,14 @@ private:
     uint32_t queue_family_ = 0;
     VkQueue queue_ = VK_NULL_HANDLE;
     std::string device_name_;
+    VkPipelineCache pipeline_cache_ = VK_NULL_HANDLE;
+    std::string pipeline_cache_file_;
+    size_t pipeline_cache_saved_ = 0;   // bytes of the file as last loaded or written
+    uint64_t shaders_kept_ = 0, shaders_now_ = 0;   // the shaders the file is for (<file>.for) and this run's (0: not told)
+    bool waiting_ = false, in_wait_ = false;   // show_wait's picture is in the window; it is being shown now
+    std::string wait_line_;
+    float wait_done_ = -1.0f;
+    nico::WaitSpinner spinner_;   // going round under the mark while there is no line (show_wait)
 
     VkSwapchainKHR swapchain_ = VK_NULL_HANDLE;
     VkFormat format_ = VK_FORMAT_B8G8R8A8_UNORM;

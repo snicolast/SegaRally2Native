@@ -173,6 +173,12 @@ private:
     void transition(VkCommandBuffer cmd, Image& img, VkImageLayout to,
                     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT);
     bool create_pipelines();
+    // Start-up's wait (VkPresenter::show_wait) while pipelines are compiled:
+    // init() is running; how many pipelines the bar counts (0: no wait shown)
+    // and how many are made
+    static constexpr const char* WAIT_LINE = "Compiling shaders";
+    bool starting_ = false;
+    int wait_of_ = 0, wait_made_ = 0;
     // What a pipeline differs in; the rest (triangle list, no culling, reverse
     // Z, dynamic viewport and scissor) is the same for all
     struct PipelineDesc {

@@ -461,6 +461,8 @@ int main(int argc, char** argv) {
     // stays, not a window that goes full screen once the menu is ready
     const int launch_mode = g_opt.menu ? ini.display_mode : 0, launch_w = g_opt.menu ? ini.res_w : 0,
               launch_h = g_opt.menu ? ini.res_h : 0;
+    // (the pipelines the GPU's driver compiles, kept for the next run)
+    presenter.set_pipeline_cache_file("save/pipeline_cache.bin");
     if (!presenter.init("Sega Rally 2 Native by snicolast", win_w, win_h, g_opt.dlaa, launch_mode, launch_w, launch_h)) {
         fprintf(stderr, "Could not start Vulkan; try --headless\n");
         MessageBoxA(nullptr, "Could not start Vulkan. Update the graphics driver: the game needs Vulkan 1.3.",
@@ -726,6 +728,7 @@ int main(int argc, char** argv) {
         }
     }
     boot_log("menu fonts, splash, pictures");
+    presenter.save_pipeline_cache();   // what start-up compiled, kept even if the run ends without shutdown()
     presenter.pump_loading();
     if (g_opt.menu) {
         FrontendSettings& s = frontend.settings;
