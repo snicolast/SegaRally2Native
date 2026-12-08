@@ -482,6 +482,23 @@ int32_t sr2_timer_games() {
     return INT32_MAX;
 }
 
+// The music of a linked race: each round (course id + 6 x kind: championship,
+// practice, attract; fn_0002BB08) has a row in the table at 0xE8714, 0x7C bytes,
+// whose +8 is the sound the race starts with (fn_00001788; each sound is three
+// MIDI bytes at 0xE2C4C + 3 x id, and 0x184 + n is "ae 10 n", the music board's
+// tune n). A linked game is a practice, and the practice rows have tunes of
+// their own (DESERT 0x190, the one that sounds like the car select's; its stage
+// in the championship has 0x18E). Linked, each course gets its championship
+// tune, in the RAM copy of the table
+static void link_race_music() {
+    constexpr uint32_t ROUNDS = 0xE8714, ROW = 0x7C, MUSIC = 8, DESERT = 3;
+    if (rd32(ROUNDS + ROW * DESERT + MUSIC) != 0x18E || rd32(ROUNDS + ROW * (6 + DESERT) + MUSIC) != 0x190)
+        return;   // not the table this was written for (or done already)
+    for (uint32_t course = 0; course < 6; course++)
+        wr32(ROUNDS + ROW * (6 + course) + MUSIC, rd32(ROUNDS + ROW * course + MUSIC));
+    printf("[link] the races with each course's own music (the championship's)\n");
+}
+
 // Linked cabinets (--link): the program looks for the communication board
 // right as it starts (0x79CA8, called from 0x3C) when the operator's LINK
 // TYPE (bits 22-25 of the settings word, the EEPROM's copy in RAM) is not
@@ -492,4 +509,5 @@ void sr2_link_boot() {
     if (!g_link.active()) return;
     constexpr uint32_t kSettings = 0x4A9D18;
     wr32(kSettings, (rd32(kSettings) & ~0x03C00000u) | (uint32_t(g_link.link_type()) << 22));
+    link_race_music();
 }
