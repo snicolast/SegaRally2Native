@@ -36,6 +36,123 @@ void vk_image_barrier(VkCommandBuffer cmd, VkImage image, VkImageLayout from, Vk
                          nullptr, 0, nullptr, 1, &b);
 }
 
+// What vkGetPipelineCacheData wrote for this very GPU and driver (header
+// version one: size, version, vendor, device, cache UUID); anything else,
+// a file from another card or an older driver, is left out
+static bool cache_matches(const std::vector<uint8_t>& data, const VkPhysicalDeviceProperties& props) {
+    if (data.size() < 16 + VK_UUID_SIZE) return false;
+    uint32_t head[4];
+    memcpy(head, data.data(), sizeof(head));
+    return head[0] >= 16 + VK_UUID_SIZE && head[0] <= data.size() && head[1] == VK_PIPELINE_CACHE_HEADER_VERSION_ONE &&
+           head[2] == props.vendorID && head[3] == props.deviceID &&
+           !memcmp(data.data() + 16, props.pipelineCacheUUID, VK_UUID_SIZE);
+}
+
+void VkPresenter::save_pipeline_cache() {
+    if (!pipeline_cache_ || pipeline_cache_file_.empty()) return;
+    size_t size = 0;
+    if (vkGetPipelineCacheData(device_, pipeline_cache_, &size, nullptr) != VK_SUCCESS || size == 0) return;
+    if (size != pipeline_cache_saved_) {   // (the same size: nothing new compiled since it was loaded or written)
+        std::vector<uint8_t> data(size);
+        if (vkGetPipelineCacheData(device_, pipeline_cache_, &size, data.data()) != VK_SUCCESS) return;
+        // (its folder, if it is not there yet: one level, as a game's save/)
+        if (size_t slash = pipeline_cache_file_.find_last_of("/\\"); slash != std::string::npos)
+            CreateDirectoryA(pipeline_cache_file_.substr(0, slash).c_str(), nullptr);
+        // Written aside and then moved over: a run cut short leaves the old file whole
+        // (aside under this process' own name: a versus' two copies may save at once)
+        std::string tmp = pipeline_cache_file_ + "." + std::to_string(GetCurrentProcessId()) + ".tmp";
+        FILE* f = fopen(tmp.c_str(), "wb");
+        if (!f) return;
+        bool ok = fwrite(data.data(), 1, size, f) == size;
+        ok = fclose(f) == 0 && ok;
+        if (ok && MoveFileExA(tmp.c_str(), pipeline_cache_file_.c_str(), MOVEFILE_REPLACE_EXISTING)) pipeline_cache_saved_ = size;
+        else {
+            DeleteFileA(tmp.c_str());
+            return;
+        }
+    }
+    // The shaders the file now holds the pipelines of (pipelines_kept)
+    if (shaders_now_ && shaders_now_ != shaders_kept_ && pipeline_cache_saved_)
+        if (FILE* f = fopen((pipeline_cache_file_ + ".for").c_str(), "w")) {
+            fprintf(f, "%016llx\n", static_cast<unsigned long long>(shaders_now_));
+            fclose(f);
+            shaders_kept_ = shaders_now_;
+        }
+}
+
+bool VkPresenter::pipelines_kept(uint64_t shaders) {
+    shaders_now_ = shaders;
+    if (!shaders_kept_ && !pipeline_cache_file_.empty())
+        if (FILE* f = fopen((pipeline_cache_file_ + ".for").c_str(), "r")) {
+            unsigned long long kept = 0;
+            if (fscanf(f, "%llx", &kept) == 1) shaders_kept_ = kept;
+            fclose(f);
+        }
+    // (pipeline_cache_saved_: the file was there and the driver took it)
+    return shaders && shaders == shaders_kept_ && pipeline_cache_saved_ > 0;
+}
+
+void VkPresenter::show_wait(const char* line, float done) {
+    if (!device_ || !swapchain_) return;
+    wait_line_ = line ? line : "";
+    wait_done_ = done;
+    waiting_ = true;
+    // The picture's bytes go to the swapchain's image as they are
+    bool bgra = format_ == VK_FORMAT_B8G8R8A8_UNORM || format_ == VK_FORMAT_B8G8R8A8_SRGB;
+    bool rgba = format_ == VK_FORMAT_R8G8B8A8_UNORM || format_ == VK_FORMAT_R8G8B8A8_SRGB;
+    if (!bgra && !rgba) return;
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    bool shown = false;
+    in_wait_ = true;
+    // (twice at most: the first may find the swapchain out of date and only make it again;
+    // not again after a buffer that could not be filled)
+    for (int attempt = 0; attempt < 2 && !shown && !buffer; attempt++)
+        frame([&](VkCommandBuffer cmd, VkImageView, VkExtent2D extent) {
+            std::vector<uint32_t> px = nico::wait_picture(int(extent.width), int(extent.height), line, done);
+            if (rgba)
+                for (uint32_t& p : px) p = (p & 0xFF00FF00u) | ((p >> 16) & 255u) | ((p & 255u) << 16);
+            VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+            bci.size = VkDeviceSize(px.size()) * 4;
+            bci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+            if (px.empty() || vkCreateBuffer(device_, &bci, nullptr, &buffer) != VK_SUCCESS) return;
+            VkMemoryRequirements req;
+            vkGetBufferMemoryRequirements(device_, buffer, &req);
+            VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+            mai.allocationSize = req.size;
+            mai.memoryTypeIndex = find_memory(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                                                      VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+            void* data = nullptr;
+            if (mai.memoryTypeIndex == UINT32_MAX || vkAllocateMemory(device_, &mai, nullptr, &memory) != VK_SUCCESS ||
+                vkBindBufferMemory(device_, buffer, memory, 0) != VK_SUCCESS ||
+                vkMapMemory(device_, memory, 0, VK_WHOLE_SIZE, 0, &data) != VK_SUCCESS)
+                return;
+            memcpy(data, px.data(), px.size() * 4);
+            vkUnmapMemory(device_, memory);
+            vk_image_barrier(cmd, current_image_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            VkBufferImageCopy c{};
+            c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            c.imageExtent = {extent.width, extent.height, 1};
+            vkCmdCopyBufferToImage(cmd, buffer, current_image_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+            vk_image_barrier(cmd, current_image_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            shown = true;
+        });
+    in_wait_ = false;
+    // (the copy done before its buffer goes)
+    if (buffer || memory) vkQueueWaitIdle(queue_);
+    if (buffer) vkDestroyBuffer(device_, buffer, nullptr);
+    if (memory) vkFreeMemory(device_, memory, nullptr);
+    // A look at the window's messages, taking none of them: while the
+    // pipelines compile nobody reads them, and after five seconds Windows took
+    // the window for hung ("Not responding", the picture whitened over). A
+    // look is enough for it; what is waiting stays for the owner's own loop
+    MSG msg;
+    PeekMessageA(&msg, nullptr, 0, 0, PM_NOREMOVE);
+    // No line (start-up's mark alone, or the compile done): the spinner says
+    // the program is still at work; with a line, its bar says it instead
+    if (shown) spinner_.show(hwnd_, wait_line_.empty());
+}
+
 VkShaderModule VkPresenter::shader_module(const uint32_t* code, size_t bytes) const {
     VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     ci.codeSize = bytes;
@@ -176,7 +293,10 @@ void VkPresenter::set_mode(int mode, int w, int h) {
         GetClientRect(hwnd_, &got);
         printf("[display] window: asked %dx%d, inside now %ldx%ld\n", w, h, got.right, got.bottom);
     } else {
-        if (!fullscreen_) GetWindowPlacement(hwnd_, &placement_);
+        if (!fullscreen_) {
+            GetWindowPlacement(hwnd_, &placement_);
+            if (placement_.showCmd == SW_HIDE) placement_.showCmd = SW_SHOWNORMAL;   // (at launch: not shown yet)
+        }
         if (mode == 2 && w > 0 && h > 0) {   // the monitor to that mode, for as long as the game runs (CDS_FULLSCREEN)
             DEVMODEA dm{};
             dm.dmSize = sizeof(dm);
@@ -201,6 +321,11 @@ void VkPresenter::set_mode(int mode, int w, int h) {
     mode_ = mode;
     fullscreen_ = mode != 0;
     resized_ = true;
+    // (still start-up's picture in the window: again, at its new size)
+    if (waiting_) {
+        std::string line = wait_line_;
+        show_wait(line.empty() ? nullptr : line.c_str(), wait_done_);
+    }
 }
 
 void VkPresenter::set_rect(int x, int y, int w, int h) {
@@ -235,9 +360,11 @@ std::vector<std::pair<int, int>> VkPresenter::display_modes() const {
     if (getenv("LW_ALL_MODES")) return modes;   // debugging aid: the list before the filter below
     // Only the usual shapes (4:3, 5:4, 16:10, 16:9, the 21:9 ones, 32:9; within 0.2 %,
     // even sizes), plus the desktop's mode and the largest (the monitor's own)
+    // (the desktop's as saved: exclusive full screen may already have the monitor in another mode)
     DEVMODEA cur{};
     cur.dmSize = sizeof(cur);
-    EnumDisplaySettingsA(mi.szDevice, ENUM_CURRENT_SETTINGS, &cur);
+    if (!EnumDisplaySettingsA(mi.szDevice, ENUM_REGISTRY_SETTINGS, &cur) || cur.dmPelsWidth == 0)
+        EnumDisplaySettingsA(mi.szDevice, ENUM_CURRENT_SETTINGS, &cur);
     std::pair<int, int> desktop{int(cur.dmPelsWidth), int(cur.dmPelsHeight)}, largest = modes.empty() ? desktop : modes.back();
     for (const auto& m : modes)
         if (m.first * m.second > largest.first * largest.second) largest = m;
@@ -262,13 +389,19 @@ void VkPresenter::show(bool activate) {
     } else ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
 }
 
-bool VkPresenter::init(const char* title, int width, int height, bool with_ngx, bool hidden) {
+bool VkPresenter::init(const char* title, int width, int height, bool with_ngx, int mode, int mode_w, int mode_h,
+                       bool hidden) {
+    double step = qpc_seconds();   // [boot] sub-steps
     HINSTANCE inst = GetModuleHandleA(nullptr);
     WNDCLASSA wc{};
     wc.lpfnWndProc = wndproc;
     wc.hInstance = inst;
     wc.hIcon = LoadIconA(inst, MAKEINTRESOURCEA(1));  // res/app.rc
     wc.hCursor = LoadCursor(nullptr, IDC_CROSS);
+    // Black until the first picture: the window shows while the game still
+    // loads (Vulkan, the renderer, the packs, the menu), and without a brush
+    // Windows painted it white all that time
+    wc.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
     wc.lpszClassName = "SegaRally2Native";
     RegisterClassA(&wc);
     RECT r{0, 0, width, height};
@@ -282,18 +415,20 @@ bool VkPresenter::init(const char* title, int width, int height, bool with_ngx, 
     bool placed = false;
     if (const char* at = getenv("SR2_WINDOW_POS")) placed = sscanf(at, "%d,%d", &at_x, &at_y) == 2;
     if (!placed) at_x = at_y = CW_USEDEFAULT;
-    hwnd_ = CreateWindowExA(background ? WS_EX_NOACTIVATE : 0, wc.lpszClassName, title,
-                            WS_OVERLAPPEDWINDOW | (background || hidden || placed ? 0 : WS_VISIBLE), at_x, at_y,
-                            r.right - r.left, r.bottom - r.top, nullptr, nullptr, inst, nullptr);
+    // Created hidden: placed and in its MODE first, then shown (painted black)
+    hwnd_ = CreateWindowExA(background ? WS_EX_NOACTIVATE : 0, wc.lpszClassName, title, WS_OVERLAPPEDWINDOW,
+                            at_x, at_y, r.right - r.left, r.bottom - r.top, nullptr, nullptr, inst, nullptr);
     if (!hwnd_) return false;
     if (placed) SetWindowPos(hwnd_, nullptr, at_x, at_y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-    if (!hidden) {
-        if (background)
-            SetWindowPos(hwnd_, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        else if (placed)
-            ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
-    }
     SetWindowLongPtrA(hwnd_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+    if (mode != 0 || (mode_w > 0 && mode_h > 0)) set_mode(mode, mode_w, mode_h);
+    if (hidden) {}   // (shown by show(), once in place and drawn)
+    else if (background) SetWindowPos(hwnd_, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    else if (placed) ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+    else ShowWindow(hwnd_, SW_SHOW);
+    UpdateWindow(hwnd_);   // its black now, not when the main loop first takes the messages
+    pump_loading();
+    boot_step("window shown", step);
 
     if (!check(volkInitialize(), "volkInitialize (is the Vulkan driver missing?)")) return false;
 
@@ -318,6 +453,7 @@ bool VkPresenter::init(const char* title, int width, int height, bool with_ngx, 
     ici.enabledExtensionCount = uint32_t(inst_ext.size());
     ici.ppEnabledExtensionNames = inst_ext.data();
     if (!check(vkCreateInstance(&ici, nullptr, &instance_), "vkCreateInstance")) return false;
+    boot_step("Vulkan instance", step);
     volkLoadInstance(instance_);
 
     VkWin32SurfaceCreateInfoKHR sci{VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
@@ -510,9 +646,45 @@ bool VkPresenter::init(const char* title, int width, int height, bool with_ngx, 
     dci.pQueueCreateInfos = &qci;
     dci.enabledExtensionCount = uint32_t(dev_ext.size());
     dci.ppEnabledExtensionNames = dev_ext.data();
+    boot_step("GPU chosen", step);
     if (!check(vkCreateDevice(gpu_, &dci, nullptr, &device_), "vkCreateDevice")) return false;
+    boot_step("Vulkan device", step);
     volkLoadDevice(device_);
     vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
+
+    // Pipelines compiled in earlier runs (where the owner names a file for
+    // them, set_pipeline_cache_file): the drivers of NVIDIA and AMD keep
+    // their own disk cache, others do not and recompile every shader at start-up
+    {
+        VkPhysicalDeviceProperties props;
+        vkGetPhysicalDeviceProperties(gpu_, &props);
+        std::vector<uint8_t> data;
+        if (FILE* f = pipeline_cache_file_.empty() ? nullptr : fopen(pipeline_cache_file_.c_str(), "rb")) {
+            fseek(f, 0, SEEK_END);
+            long size = ftell(f);
+            fseek(f, 0, SEEK_SET);
+            if (size > 0) {
+                data.resize(size_t(size));
+                if (fread(data.data(), 1, data.size(), f) != data.size()) data.clear();
+            }
+            fclose(f);
+        }
+        if (!data.empty() && !cache_matches(data, props)) {
+            printf("[vulkan] %s is from another GPU or driver: compiling the pipelines again\n", pipeline_cache_file_.c_str());
+            data.clear();
+        }
+        VkPipelineCacheCreateInfo cci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+        cci.initialDataSize = data.size();
+        cci.pInitialData = data.empty() ? nullptr : data.data();
+        if (vkCreatePipelineCache(device_, &cci, nullptr, &pipeline_cache_) != VK_SUCCESS && !data.empty()) {
+            cci.initialDataSize = 0;   // the driver refused the file: an empty cache
+            cci.pInitialData = nullptr;
+            vkCreatePipelineCache(device_, &cci, nullptr, &pipeline_cache_);
+        } else {
+            pipeline_cache_saved_ = data.size();
+        }
+    }
+    boot_step("pipeline cache", step);
 
     VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
@@ -529,7 +701,10 @@ bool VkPresenter::init(const char* title, int width, int height, bool with_ngx, 
     fi.flags = VK_FENCE_CREATE_SIGNALED_BIT;
     vkCreateFence(device_, &fi, nullptr, &fence_);
 
-    return create_swapchain();
+    bool swapchain = create_swapchain();
+    boot_step("swapchain", step);
+    if (swapchain) show_wait();
+    return swapchain;
 }
 
 bool VkPresenter::create_swapchain() {
@@ -624,6 +799,17 @@ void VkPresenter::destroy_swapchain() {
         if (views_[i]) vkDestroyImageView(device_, views_[i], nullptr);
     if (swapchain_) vkDestroySwapchainKHR(device_, swapchain_, nullptr);
     swapchain_ = VK_NULL_HANDLE;
+}
+
+bool VkPresenter::pump_loading() {
+    static const UINT RANGES[][2] = {{0, WM_KEYFIRST - 1}, {WM_KEYLAST + 1, WM_MOUSEFIRST - 1}, {WM_MOUSELAST + 1, 0xFFFFFFFFu}};
+    MSG msg;
+    for (const auto& r : RANGES)
+        while (PeekMessageA(&msg, nullptr, r[0], r[1], PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageA(&msg);
+        }
+    return !quit_;
 }
 
 bool VkPresenter::pump() {
@@ -746,6 +932,10 @@ void VkPresenter::frame(const RecordFn& record) {
     timing_.present += t3 - t2;
     timing_.frames++;
     last_ = {t_fence - t0, t1 - t_fence, t2 - t1, t3 - t2, id};
+    if (!in_wait_ && waiting_) {   // the owner's own picture: start-up's is gone, and its spinner
+        waiting_ = false;
+        spinner_.stop();
+    }
     if (capture) {
         vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX);
         void* data = nullptr;
@@ -786,10 +976,13 @@ double VkPresenter::limit_queue(int depth, uint64_t timeout_ns) {
 }
 
 void VkPresenter::shutdown() {
+    spinner_.stop();
     restore_display();
     if (device_) {
         vkDeviceWaitIdle(device_);
         destroy_swapchain();
+        save_pipeline_cache();
+        if (pipeline_cache_) vkDestroyPipelineCache(device_, pipeline_cache_, nullptr);
         vkDestroyDevice(device_, nullptr);
     }
     if (surface_) vkDestroySurfaceKHR(instance_, surface_, nullptr);

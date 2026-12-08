@@ -202,6 +202,7 @@ add_library(sr2_video STATIC
     src/video/text_hd.cpp
     src/video/image_io.cpp
     src/video/vk_presenter.cpp
+    src/video/wait_picture.cpp
     src/video/ui_overlay.cpp
     src/video/r3d_state.cpp
     src/video/r3d_scene.cpp
