@@ -1,5 +1,7 @@
 #include "wheel.h"
 
+#include "ffb_model.h"
+
 #include "gamepad.h"
 
 #include <algorithm>
@@ -67,6 +69,16 @@ struct Config {
     float ffb_strength = 0.7f;    // the game's motor force
     float ffb_spring = 0.25f;     // centring spring (0 = none)
     bool ffb_invert = false;
+    // FFB MODE: ENHANCED (the force from the car, ffb_model.cpp) or ARCADE (the drive board's,
+    // the default until ENHANCED has been tried on more wheels)
+    bool ffb_enhanced = false;
+    bool ffb_plus = false;      // ENHANCED PLUS: ENHANCED and its per-wheel parts (ffb_model.cpp, "PLUS")
+    float ffb_plus_slope = 0.5f, ffb_plus_load = 0.5f, ffb_plus_kicks = 0.5f;   // its strengths
+    float ffb_sat = 0.7f;       // SELF ALIGNING
+    float ffb_road = 0.5f;      // ROAD FEEL
+    float ffb_impacts = 0.7f;   // IMPACTS
+    float ffb_damper = 0.2f;    // DAMPER (the wheel's own damper effect, ENHANCED only)
+    int ffb_contact_delay = 4;  // frames a car hit waits, to fall with the picture (ENHANCED)
     bool setup_done = false;      // WHEEL SETUP finished once
     Config() {
         for (int c = 0; c < CTL_COUNT; c++) ctl[c] = CTL[c].def;
@@ -85,7 +97,10 @@ const std::string& ctl_device(const Config& c, int k) {
     return !c.dev[k].empty() ? c.dev[k] : role_device(c, CTL[k].role);
 }
 
+void publish_ffb(const Config& c);
+
 void write_ini(const Config& c) {
+    publish_ffb(c);   // (every change of the settings is written: the game thread's copy with it)
     SDL_CreateDirectory("save");
     FILE* f = fopen(INI_FILE, "w");
     if (!f) return;
@@ -155,8 +170,18 @@ void write_ini(const Config& c) {
             "\n; Force feedback (0..1): the game's own force (bumps, slides, the road) and a\n"
             "; centring spring. ffb_invert = 1 if the wheel pulls the wrong way.\n"
             "ffb_strength = %.2f\nffb_spring = %.2f\nffb_invert = %d\n"
+            "; ffb_enhanced = 1: the force worked out from the car (self aligning, the\n"
+            "; surfaces under each wheel, bumps, impacts); 0: the arcade drive board's own.\n"
+            "; The spring is then a low speed centring, and ffb_damper the wheel's damper\n"
+            "; ffb_plus = 1 (with ffb_enhanced = 1): ENHANCED PLUS, ENHANCED and its per-wheel\n"
+            "; parts (a side slope's pull, the steering's load over dips and crests, bumps under one wheel),\n"
+            "; with their strengths ffb_plus_slope, ffb_plus_load and ffb_plus_kicks\n"
+            "ffb_enhanced = %d\nffb_plus = %d\nffb_plus_slope = %.2f\nffb_plus_load = %.2f\nffb_plus_kicks = %.2f\nffb_sat = %.2f\nffb_road = %.2f\nffb_impacts = %.2f\nffb_damper = %.2f\n"
+            "; frames (1/60 s) a hit from another car waits, so it falls when the picture shows it\n"
+            "ffb_contact_delay = %d\n"
             "\n; OPTIONS > WHEEL > WHEEL SETUP was finished once\nsetup_done = %d\n",
-            c.ffb_strength, c.ffb_spring, c.ffb_invert, c.setup_done);
+            c.ffb_strength, c.ffb_spring, c.ffb_invert, c.ffb_enhanced, c.ffb_plus, c.ffb_plus_slope, c.ffb_plus_load, c.ffb_plus_kicks, c.ffb_sat, c.ffb_road, c.ffb_impacts,
+            c.ffb_damper, c.ffb_contact_delay, c.setup_done);
     fclose(f);
 }
 
@@ -213,6 +238,16 @@ Config read_ini(bool create = true) {
         else if (k == "ffb_strength") c.ffb_strength = std::clamp(v, 0.0f, 1.0f);
         else if (k == "ffb_spring") c.ffb_spring = std::clamp(v, 0.0f, 1.0f);
         else if (k == "ffb_invert") c.ffb_invert = i != 0;
+        else if (k == "ffb_enhanced") c.ffb_enhanced = i != 0;
+        else if (k == "ffb_plus") c.ffb_plus = i != 0;
+        else if (k == "ffb_plus_slope") c.ffb_plus_slope = std::clamp(v, 0.0f, 1.0f);
+        else if (k == "ffb_plus_load") c.ffb_plus_load = std::clamp(v, 0.0f, 1.0f);
+        else if (k == "ffb_plus_kicks") c.ffb_plus_kicks = std::clamp(v, 0.0f, 1.0f);
+        else if (k == "ffb_sat") c.ffb_sat = std::clamp(v, 0.0f, 1.0f);
+        else if (k == "ffb_road") c.ffb_road = std::clamp(v, 0.0f, 1.0f);
+        else if (k == "ffb_impacts") c.ffb_impacts = std::clamp(v, 0.0f, 1.0f);
+        else if (k == "ffb_damper") c.ffb_damper = std::clamp(v, 0.0f, 1.0f);
+        else if (k == "ffb_contact_delay") c.ffb_contact_delay = std::clamp(i, 0, 15);
         else if (k == "setup_done") c.setup_done = i != 0;
     }
     fclose(f);
@@ -231,7 +266,8 @@ struct Wheel {
     bool was_down[MAX_BUTTONS] = {}, down[MAX_BUTTONS] = {};
     int16_t last_axis[16] = {};
     SDL_Haptic* haptic = nullptr;
-    int constant = -1, spring = -1;
+    int constant = -1, spring = -1, damper = -1;
+    float damper_load = 1;   // the damper's share it was last made or updated with
     int16_t level = 0;
     bool rumble = false;   // no haptic effects: shakes as rumble
     int score = 0;         // how sure we are it is the wheel (pick_score)
@@ -249,7 +285,24 @@ Wheel* g_src[CTL_COUNT] = {};  // where each control is read (resolve)
 int g_last_gear = -2;         // the H shifter's position at the last poll
 WheelLive g_live;             // wheel_live()
 WheelState g_state;
-std::atomic<float> g_force{0}, g_shake{0};   // from the game thread (runtime.cpp ffb_frame)
+std::atomic<float> g_force{0}, g_shake{0};
+// FFB MODE and ENHANCED's strengths as the game thread reads them (wheel_ffb_enhanced,
+// wheel_ffb_tuning): g_cfg is rewritten on the main thread, by the menu and WHEEL SETUP
+// (wheel.ini's defaults until it is read)
+std::atomic<bool> g_ffb_on{Config().ffb_enhanced};
+std::atomic<float> g_ffb_sat{Config().ffb_sat}, g_ffb_road{Config().ffb_road}, g_ffb_impacts{Config().ffb_impacts},
+    g_ffb_centre{Config().ffb_spring};
+std::atomic<int> g_ffb_delay{Config().ffb_contact_delay};
+std::atomic<bool> g_ffb_plus{Config().ffb_plus};
+std::atomic<float> g_ffb_pslope{Config().ffb_plus_slope}, g_ffb_pload{Config().ffb_plus_load}, g_ffb_pkicks{Config().ffb_plus_kicks};
+
+void publish_ffb(const Config& c) {
+    g_ffb_sat = c.ffb_sat, g_ffb_road = c.ffb_road, g_ffb_impacts = c.ffb_impacts;
+    g_ffb_centre = c.ffb_spring, g_ffb_delay = c.ffb_contact_delay;
+    g_ffb_plus = c.ffb_plus, g_ffb_pslope = c.ffb_plus_slope, g_ffb_pload = c.ffb_plus_load, g_ffb_pkicks = c.ffb_plus_kicks;
+    g_ffb_on = c.ffb_enhanced;
+}
+std::atomic<float> g_damper_load{1};   // (runtime.cpp ffb_frame: the front wheels' load, ENHANCED)   // from the game thread (runtime.cpp ffb_frame)
 bool g_focused = false;
 // WHEEL SETUP's force test: a push as the game would give it (+ to the right), instead of the game's
 bool g_testing = false;
@@ -342,7 +395,9 @@ void make_spring(Wheel& w) {
     if (!w.haptic) return;
     if (w.spring >= 0) SDL_DestroyHapticEffect(w.haptic, w.spring);
     w.spring = -1;
-    if (!(SDL_GetHapticFeatures(w.haptic) & SDL_HAPTIC_SPRING) || g_cfg.ffb_spring <= 0) return;
+    // (ENHANCED: none, the model centres the wheel at low speed and lets the tyres do it at speed;
+    // the force test still wants it off)
+    if (!(SDL_GetHapticFeatures(w.haptic) & SDL_HAPTIC_SPRING) || g_cfg.ffb_spring <= 0 || g_cfg.ffb_enhanced) return;
     SDL_HapticEffect e;
     SDL_zero(e);
     e.type = SDL_HAPTIC_SPRING;
@@ -355,6 +410,35 @@ void make_spring(Wheel& w) {
     e.condition.right_coeff[0] = e.condition.left_coeff[0] = coeff;
     w.spring = SDL_CreateHapticEffect(w.haptic, &e);
     if (w.spring >= 0) SDL_RunHapticEffect(w.haptic, w.spring, 1);
+}
+
+// ENHANCED's damper: the wheel's own effect, run by the wheel at its own rate
+// (the model's force changes only 60 times a second), against its quick turns
+// (its share, load: 0 in the air, where the wheel goes light as a feather)
+SDL_HapticEffect damper_effect(float load) {
+    SDL_HapticEffect e;
+    SDL_zero(e);
+    e.type = SDL_HAPTIC_DAMPER;
+    e.condition.direction.type = SDL_HAPTIC_CARTESIAN;
+    e.condition.direction.dir[0] = 1;
+    e.condition.length = SDL_HAPTIC_INFINITY;
+    const float d = g_cfg.ffb_damper * std::clamp(load, 0.0f, 1.0f);
+    uint16_t sat = uint16_t(0xFFFF * std::min(1.0f, d * 1.5f));
+    int16_t coeff = int16_t(0x7FFF * d * 0.6f);
+    e.condition.right_sat[0] = e.condition.left_sat[0] = sat;
+    e.condition.right_coeff[0] = e.condition.left_coeff[0] = coeff;
+    return e;
+}
+
+void make_damper(Wheel& w) {
+    if (!w.haptic) return;
+    if (w.damper >= 0) SDL_DestroyHapticEffect(w.haptic, w.damper);
+    w.damper = -1;
+    if (!(SDL_GetHapticFeatures(w.haptic) & SDL_HAPTIC_DAMPER) || g_cfg.ffb_damper <= 0 || !g_cfg.ffb_enhanced) return;
+    SDL_HapticEffect e = damper_effect(1.0f);
+    w.damper_load = 1;
+    w.damper = SDL_CreateHapticEffect(w.haptic, &e);
+    if (w.damper >= 0) SDL_RunHapticEffect(w.haptic, w.damper, 1);
 }
 
 void start_haptics(Wheel& w) {
@@ -379,9 +463,11 @@ void start_haptics(Wheel& w) {
         if (w.constant >= 0) SDL_RunHapticEffect(w.haptic, w.constant, 1);
     }
     make_spring(w);
+    make_damper(w);
     if (w.constant < 0 && w.spring < 0) w.rumble = true;
-    printf("[wheel] force feedback: %s%s%s\n", w.constant >= 0 ? "constant force " : "", w.spring >= 0 ? "spring " : "",
-           w.rumble ? "rumble" : "");
+    printf("[wheel] force feedback: %s%s%s%s (%s)\n", w.constant >= 0 ? "constant force " : "", w.spring >= 0 ? "spring " : "",
+           w.damper >= 0 ? "damper " : "", w.rumble ? "rumble" : "",
+           !g_cfg.ffb_enhanced ? "ARCADE" : g_cfg.ffb_plus ? "ENHANCED PLUS" : "ENHANCED");
 }
 
 void stop_haptics(Wheel& w) {
@@ -389,7 +475,7 @@ void stop_haptics(Wheel& w) {
     SDL_StopHapticEffects(w.haptic);
     SDL_CloseHaptic(w.haptic);
     w.haptic = nullptr;
-    w.constant = w.spring = -1;
+    w.constant = w.spring = w.damper = -1;
 }
 
 // Some wheels drop the effects after a while, a hard knock or a full turn
@@ -404,6 +490,7 @@ void restart_haptics(Wheel& w) {
     bool ok = true;
     if (w.constant >= 0) ok &= SDL_RunHapticEffect(w.haptic, w.constant, 1);
     if (w.spring >= 0) ok &= SDL_RunHapticEffect(w.haptic, w.spring, 1);
+    if (w.damper >= 0) ok &= SDL_RunHapticEffect(w.haptic, w.damper, 1);
     if (!ok && !logged) {
         printf("[wheel] force feedback: could not start the effects again (%s)\n", SDL_GetError());
         logged = true;
@@ -450,6 +537,14 @@ void apply_force(Wheel& w) {
             restart_haptics(w);
             g_vibration_seconds += double(SDL_GetTicksNS() - now) * 1e-9;
             next_restart = now + SDL_NS_PER_SECOND;
+        }
+    }
+    // ENHANCED's damper with the front wheels' load: gone in the air (a step of 5 %, or all the way)
+    if (w.haptic && w.damper >= 0) {
+        const float load = g_testing ? 1.0f : g_damper_load.load();
+        if (std::fabs(load - w.damper_load) > 0.05f || ((load == 0.0f || load == 1.0f) && load != w.damper_load)) {
+            SDL_HapticEffect e = damper_effect(load);
+            if (SDL_UpdateHapticEffect(w.haptic, w.damper, &e)) w.damper_load = load;
         }
     }
     float shake = g_shake.exchange(0.0f);
@@ -551,6 +646,7 @@ void wheels_init() {
     }
     g_ok = true;   // the wheels already plugged in arrive as SDL_EVENT_JOYSTICK_ADDED
     g_cfg = read_ini(false);   // for OPTIONS > WHEEL before any wheel arrives (written once one does, or a row changes)
+    publish_ffb(g_cfg);
     for (Wheel*& s : g_src) s = &g_none;
     fake_init();
 }
@@ -665,6 +761,7 @@ static void add_device(uint32_t id, bool quiet) {
     if (!quiet) log_joystick(id);
     if (wheel_is_ours(id)) return;
     g_cfg = read_ini();
+    publish_ffb(g_cfg);
     // A device that is the wheel (named as it, or a wheel for SDL) stays the
     // wheel: controls that name it read it from there
     bool wheel_like = matches(id, g_cfg.device) || SDL_GetJoystickTypeForID(id) == SDL_JOYSTICK_TYPE_WHEEL;
@@ -759,7 +856,9 @@ static void reopen_all() {
 namespace {
 
 // The settings after the controls (Row::ctl below 0)
-enum { SET_GAIN = -1, SET_SPRING = -2, SET_INVERT = -3, SET_ROTATION = -4, SET_DEAD = -5, SET_SETUP = -6 };
+enum { SET_GAIN = -1, SET_SPRING = -2, SET_INVERT = -3, SET_ROTATION = -4, SET_DEAD = -5, SET_SETUP = -6,
+       SET_MODE = -7, SET_SAT = -8, SET_ROAD = -9, SET_IMPACTS = -10, SET_DAMPER = -11,
+       SET_PSLOPE = -12, SET_PLOAD = -13, SET_PKICKS = -14 };
 struct Row {
     const char* group;
     const char* label;
@@ -775,7 +874,10 @@ const Row ROWS[] = {{SETUP, "WHEEL SETUP", SET_SETUP},
                     {CONTROLS, "HAND BRAKE", HANDBRAKE}, {CONTROLS, "SHIFT UP", SHIFT_UP}, {CONTROLS, "SHIFT DOWN", SHIFT_DOWN},
                     {CONTROLS, "GEAR 1", GEAR1},         {CONTROLS, "GEAR 2", GEAR2},      {CONTROLS, "GEAR 3", GEAR3},
                     {CONTROLS, "GEAR 4", GEAR4},         {CONTROLS, "VIEW CHANGE", VIEW},  {CONTROLS, "START", START},
-                    {FFB, "GAIN", SET_GAIN},             {FFB, "CENTRING SPRING", SET_SPRING}, {FFB, "INVERT FORCES", SET_INVERT},
+                    {FFB, "FFB MODE", SET_MODE},         {FFB, "GAIN", SET_GAIN},
+                    {FFB, "SELF ALIGNING", SET_SAT},     {FFB, "ROAD FEEL", SET_ROAD},     {FFB, "IMPACTS", SET_IMPACTS},
+                    {FFB, "DAMPER", SET_DAMPER},         {FFB, "PLUS: SIDE SLOPE", SET_PSLOPE}, {FFB, "PLUS: LOAD", SET_PLOAD},
+                    {FFB, "PLUS: KICKS", SET_PKICKS},    {FFB, "CENTRING SPRING", SET_SPRING}, {FFB, "INVERT FORCES", SET_INVERT},
                     {ADVANCED, "WHEEL ROTATION", SET_ROTATION}, {ADVANCED, "STEERING DEAD ZONE", SET_DEAD},
                     {MENU, "MENU UP", MENU_UP},          {MENU, "MENU DOWN", MENU_DOWN},   {MENU, "MENU LEFT", MENU_LEFT},
                     {MENU, "MENU RIGHT", MENU_RIGHT},    {MENU, "MENU ACCEPT", MENU_ACCEPT}, {MENU, "MENU BACK", MENU_BACK}};
@@ -1324,10 +1426,37 @@ std::vector<WheelRow> wheel_rows() {
                             std::to_string(clip) + "% of the time" +
                             (clip >= 5 ? ": lower GAIN for more detail" : peak < 50 ? ": there is room to raise GAIN" : "");
             }
+        } else if (k == SET_MODE) {
+            row.value = !c.ffb_enhanced ? "ARCADE" : c.ffb_plus ? "ENHANCED PLUS" : "ENHANCED";
+            row.hint = c.ffb_enhanced && c.ffb_plus
+                           ? "ENHANCED, and from each wheel: side slopes, dips and crests, bumps under one front wheel"
+                       : c.ffb_enhanced
+                           ? "The force worked out from the car: the tyres pull the wheel where the car goes (counter-steer "
+                             "in a slide), each wheel's surface, bumps, wheels locking or spinning, impacts and landings"
+                           : "The arcade cabinet's own drive board: its force, vibration and our centring spring";
+        } else if (k == SET_SAT || k == SET_ROAD || k == SET_IMPACTS || k == SET_DAMPER) {
+            float v = k == SET_SAT ? c.ffb_sat : k == SET_ROAD ? c.ffb_road : k == SET_IMPACTS ? c.ffb_impacts : c.ffb_damper;
+            row.value = !c.ffb_enhanced ? "ARCADE MODE" : v > 0 ? std::to_string(int(std::lround(v * 100))) + "%" : "OFF";
+            row.fill = c.ffb_enhanced ? v : -1.0f;   // no bar while the mode is off (the value column is narrow)
+            row.hint = k == SET_SAT      ? "The tyres' pull: heavy in the bends, light when the front lets go or the car is in the air, "
+                                           "and into the counter-steer in a slide. ENHANCED only"
+                       : k == SET_ROAD   ? "Each wheel's surface (gravel, mud, snow, the planks), the tug of the side on the loose, "
+                                           "bumps, and the wheels locking or spinning. ENHANCED only"
+                       : k == SET_IMPACTS ? "Walls, other cars, rocks and landings: a kick to the side the car is hit from. ENHANCED only"
+                                          : "Steadies the wheel against quick turns (the wheel's own damper effect). ENHANCED only";
+        } else if (k == SET_PSLOPE || k == SET_PLOAD || k == SET_PKICKS) {
+            const bool plus = c.ffb_enhanced && c.ffb_plus;
+            float v = k == SET_PSLOPE ? c.ffb_plus_slope : k == SET_PLOAD ? c.ffb_plus_load : c.ffb_plus_kicks;
+            row.value = !plus ? "PLUS ONLY" : v > 0 ? std::to_string(int(std::lround(v * 100))) + "%" : "OFF";
+            row.fill = plus ? v : -1.0f;
+            row.hint = k == SET_PSLOPE  ? "On a side slope, the wheel drifts to the low side. ENHANCED PLUS only"
+                       : k == SET_PLOAD ? "The steering heavier into a dip, lighter over a crest. ENHANCED PLUS only"
+                                        : "A bump under one front wheel kicks the wheel to its side. ENHANCED PLUS only";
         } else if (k == SET_SPRING) {
             row.value = c.ffb_spring > 0 ? std::to_string(int(std::lround(c.ffb_spring * 100))) + "%" : "OFF";
             row.fill = c.ffb_spring;
-            row.hint = "Pulls the wheel back to the centre when you let go. Wheels without a spring effect leave it to their driver";
+            row.hint = c.ffb_enhanced ? "ENHANCED: centres the wheel at low speed, where the tyres do not"
+                                      : "Pulls the wheel back to the centre when you let go. Wheels without a spring effect leave it to their driver";
         } else if (k == SET_INVERT) {
             row.value = c.ffb_invert ? "ON" : "OFF";
             row.hint = "Turn it on if the wheel pulls the wrong way: away from the centre in the bends. WHEEL SETUP tests it";
@@ -1395,13 +1524,25 @@ void wheel_row_input(int r, int dir) {
         if (k == SET_GAIN) step(c.ffb_strength, 20, 0, 20);   // 0..100 % in steps of 5
         if (k == SET_SPRING) step(c.ffb_spring, 20, 0, 20);
         if (k == SET_INVERT) c.ffb_invert = !c.ffb_invert;
+        if (k == SET_MODE) {   // ARCADE, ENHANCED, ENHANCED PLUS, round
+            int mode = (c.ffb_enhanced ? (c.ffb_plus ? 2 : 1) : 0) + (dir < 0 ? 2 : 1);
+            c.ffb_enhanced = mode % 3 != 0, c.ffb_plus = mode % 3 == 2;
+        }
+        if (k == SET_SAT) step(c.ffb_sat, 20, 0, 20);
+        if (k == SET_ROAD) step(c.ffb_road, 20, 0, 20);
+        if (k == SET_IMPACTS) step(c.ffb_impacts, 20, 0, 20);
+        if (k == SET_DAMPER) step(c.ffb_damper, 20, 0, 20);
+        if (k == SET_PSLOPE) step(c.ffb_plus_slope, 20, 0, 20);
+        if (k == SET_PLOAD) step(c.ffb_plus_load, 20, 0, 20);
+        if (k == SET_PKICKS) step(c.ffb_plus_kicks, 20, 0, 20);
         if (k == SET_DEAD) step(c.steer_dead, 100, 0, MAX_DEAD);   // 0..20 % in steps of 1
         if (k == SET_ROTATION) {   // 270..1080 degrees in steps of 90, the arcade's 270 as 1.0
             int deg = int(std::lround(270.0f / c.steer_range / 90.0f)) * 90;
             deg = std::clamp(deg + 90 * dir, 270, 1080);
             c.steer_range = 270.0f / float(deg);
         }
-        if (k == SET_SPRING) make_spring(g_wheel);
+        if (k == SET_SPRING || k == SET_MODE) make_spring(g_wheel);
+        if (k == SET_DAMPER || k == SET_MODE) make_damper(g_wheel);
         write_ini(c);
         return;
     }
@@ -1618,6 +1759,25 @@ void wheels_shutdown() {
 const WheelState& wheel_state() { return g_state; }
 
 const WheelLive& wheel_live() { return g_live; }
+
+bool wheel_ffb_enhanced() { return g_ffb_on.load(); }
+
+FfbTuning wheel_ffb_tuning() {
+    FfbTuning t;
+    t.sat = g_ffb_sat.load();
+    t.road = g_ffb_road.load();
+    t.impacts = g_ffb_impacts.load();
+    t.centre = g_ffb_centre.load();
+    t.contact_delay = g_ffb_delay.load();
+    t.plus = g_ffb_plus.load();
+    t.plus_slope = g_ffb_pslope.load(), t.plus_load = g_ffb_pload.load(), t.plus_kicks = g_ffb_pkicks.load();
+    return t;
+}
+
+void wheel_set_damper_load(float load) {
+    // (whole steps near the ends, so the damper is fully off in the air and fully back on the ground)
+    g_damper_load = load < 0.03f ? 0.0f : load > 0.97f ? 1.0f : load;
+}
 
 void wheel_set_force(float force, float shake) {
     g_force = force;

@@ -31,6 +31,7 @@
 #include "game_ram.h"
 #include "runtime.h"
 #include "drive_board.h"
+#include "ffb_model.h"
 #include "jtag.h"
 #include "pad_rumble.h"
 #include "scsi53c810.h"
@@ -464,6 +465,13 @@ void dev_write8(uint32_t a, uint8_t v) {
     if (a == 0xF0080000) {   // MIDI byte to the sound board
         g_irq_state &= ~0x40;
         g_sound.midi_write(v);
+        {   // the commands, 3 bytes each, for the force feedback (the game's collision sounds)
+            static uint8_t msg[3];
+            static int n = 3;
+            if (v & 0x80) msg[0] = uint8_t(v), n = 1;
+            else if (n < 3) msg[n++] = uint8_t(v);
+            if (n == 3 && (msg[0] & 0x80)) ffb_game_sound(msg[0], msg[1], msg[2]), msg[0] = 0;
+        }
         // Debugging aid: SR2_MIDI_LOG=file writes the bytes, a line per frame
         // with the select step (0x22435C) and the round (0x22CF48)
         static FILE* midi_log = getenv("SR2_MIDI_LOG") ? fopen(getenv("SR2_MIDI_LOG"), "w") : nullptr;
@@ -1337,7 +1345,17 @@ static void ffb_frame() {
     // the right, gave -0.5); ffb_invert in wheel.ini turns it round
     static float force = 0;
     force += 0.5f * (-f - force);
-    wheel_set_force(std::clamp(force, -1.0f, 1.0f), shake);
+    // FFB MODE ENHANCED: in a race, the force worked out from the car
+    // (ffb_model.cpp) instead, with the board's vibration kept as a shake for
+    // wheels that only rumble (not in the attract demo, as the pad's rumble)
+    FfbOut model;
+    if (wheel_ffb_enhanced() && ffb_model_frame(wheel_ffb_tuning(), model, g_frame, g_in_attract)) {
+        wheel_set_force(std::clamp(-model.force, -1.0f, 1.0f), std::max(0.5f * shake, model.shake));
+        wheel_set_damper_load(model.load);   // (the damper gone in the air)
+    } else {
+        wheel_set_force(std::clamp(force, -1.0f, 1.0f), shake);
+        wheel_set_damper_load(1.0f);
+    }
     pad_rumble_frame(std::min(1.0f, shake * 2.5f), g_in_attract);
 }
 

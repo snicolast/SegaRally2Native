@@ -91,7 +91,8 @@ NicoLauncher tells you when there is something new. Press **Update**.
 - Read through SDL (DirectInput too), with force feedback.
 - Reported working: Logitech, Thrustmaster, Fanatec, Moza, Simucube. I have no wheel, so I can't test them.
 - **OPTIONS > WHEEL > WHEEL SETUP**: set each control by moving it, plus force feedback, rotation and dead zone.
-- Trouble? `set SR2_WHEEL_LOG=1` and open an issue with the log.
+- OPTIONS > WHEEL > FFB MODE: ARCADE (default), ENHANCED or ENHANCED PLUS (opt in, force from the car: slides, surfaces, bumps, hits, slopes). Feedback welcome in the issues.
+- Trouble? `set SR2_WHEEL_LOG=1` (and `set SR2_FFB_LOG=1` for ENHANCED's force) and open an issue with the log.
 
 <table>
   <tr>

@@ -361,6 +361,28 @@ fn_0005D9F4 runs every frame: the test above for each object, then
 fn_0005D534 draws those with flags & 0xA000 == 0x8000 (per kind; Real3D
 instance nodes from 0x805000 in culling RAM, list 0x804031).
 
+## Collisions (car to car, walls) and the crash sounds
+
+Found for force feedback. The crash sounds are not a hit detector: each has
+a threshold and they come at most once every 61 frames, so light contacts
+and cars rubbing side by side play none. The records below are written
+every frame there is contact.
+
+| Address | What it is |
+|---|---|
+| 0x2248E0 | Car-to-car contact record of player 0 (0x190 bytes a player, 8 players for linked cabinets; fn_00003744(i) returns it). fn_00003B18 runs fn_0000A418 every frame: player against each object of the list 0x225560 (count 0x2242AC; the rival cars, type word 0x4005, among them), fn_0000A1FC per object, fn_0000A0A8 the overlap test |
+| 0x224908 (+0x28) | Contacts this frame, 0..8 (0 without contact; cleared every frame). Seen at 1 for 1-2 frames at a time for a light touch of a rival at the start |
+| 0x22490C (+0x2C) | Contact entries, 32 bytes each: +0 the other object's type word, +8..+0x10 its x, y, z, +0x14..+0x1C the push on the player: the unit vector from the other to the player × its weight (about 0.02 for a rival). So 0x224920 / 0x224928 = the first contact's push x / z (world axes; the side of the hit once turned by the car's heading). The same size whatever the speed: it tells contact and direction, not force |
+| 0x225560 | The list of what the cars collide with this frame (pointers to collision objects: +0 type word, +8..+0x10 x, y, z; count 0x2242AC, reset to 0 once used, the pointers left). The rival cars' (type 0x4005, task 0x33FE8, object at +0x58) and the course's objects': the cones (type 0x4005 too, task fn_00060AC0, object at +0x54; CONE in 0xA0824: the start lines' rows and RIVIERA's mini game), the signs (0x4005, task fn_000635C0, +0x50; KANBAN_*; knocked, a sign plays sound id 0x75 = MIDI A0 14 08, the only one that does) and the tyre barriers (0x4060, task fn_00064204, +0x50). The task's handler is its first word, so an object is told by that. Their pushes go into 0x22F3B8 like a car's: the force feedback matches each contact entry's position to the nearest object here and drops the cones, signs and tyre barriers |
+| 0x22F3B8 / 0x22F3BC | The car pushes summed (×0xEE0F0) into a decaying pair (×0xEE0E8 every frame) by fn_0003239C, then added with the wall pushes to the car's velocity at 0x31C1C |
+| 0x1353D0 | Frames since the last car-hit sound: the sound (ids 0x71..0x74 = MIDI A0 14 04..07, by 0x2242E0 bits 12-15) needs \|push x\| + \|push z\| over the threshold at 0xEE0F8 and this over 60 |
+| 0x2242FC / 0x224310 | Wall push x / z of the player's car this frame (fn_0002F378, the four corners against the road edges; 0 without contact) |
+| 0x2242DC | Corners that hit a wall (bits 1, 2, 4, 8). Written only on a hit: the last hit's, not this frame's |
+| 0x1353D4 | Frames since the last wall-hit sound (ids 0x6D..0x70 = A0 14 00..03 by corner mask, after 0xE6..0xE9 by the push), same 60-frame rule |
+
+The sound ids go through fn_00001788 (table 0xE2C4C, 3 bytes an id), queued
+for the MIDI port by fn_00077AD4 (ring 0x222F44, count 0x223044).
+
 ## Other fields seen (not needed so far)
 
 | Address | What it is |

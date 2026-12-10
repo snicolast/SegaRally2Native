@@ -235,6 +235,7 @@ endif()
 add_executable(SegaRally2 WIN32
     src/runtime/runtime.cpp
     src/runtime/pad_rumble.cpp
+    src/runtime/ffb_model.cpp
     src/runtime/app.cpp
     src/runtime/app_files.cpp
     src/runtime/app_input.cpp
@@ -358,10 +359,12 @@ if(LW_TESTS)
     target_link_libraries(pack2d_test PRIVATE ole32 windowscodecs)
     add_executable(telemetry_test tests/telemetry_test.cpp src/runtime/telemetry_ogs.cpp src/runtime/inputs.cpp)
     target_link_libraries(telemetry_test PRIVATE ws2_32)
+    add_executable(ffb_model_test tests/ffb_model_test.cpp src/runtime/ffb_model.cpp src/runtime/inputs.cpp)
     # save/settings.ini and the command-line options it becomes
     add_executable(settings_test tests/settings_test.cpp src/ui/frontend_settings.cpp src/runtime/settings_bridge.cpp)
     set(LW_TEST_TARGETS tilegen_test fnv_test options_test audio_stream_test rom_zip_test jtag_test r3d_state_test
-        menu_music_test achievements_csv_test disk_writer_test pack2d_test telemetry_test settings_test)
+        menu_music_test achievements_csv_test disk_writer_test pack2d_test telemetry_test settings_test
+        ffb_model_test)
     foreach(t ${LW_TEST_TARGETS})
         target_include_directories(${t} PRIVATE src/video src/common src/runtime src/audio src/ui ${MINIZ_DIR})
         if(MSVC)
@@ -382,6 +385,7 @@ if(LW_TESTS)
     add_test(NAME pack2d COMMAND pack2d_test)
     add_test(NAME telemetry COMMAND telemetry_test)
     add_test(NAME settings COMMAND settings_test)
+    add_test(NAME ffb_model COMMAND ffb_model_test)
     # 3.10: the version the tools need, so an older Python in PATH is skipped (Star Wars Trilogy issue #51)
     find_package(Python3 3.10 COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)
