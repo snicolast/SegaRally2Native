@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <condition_variable>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -38,6 +39,7 @@
 #include "options.h"
 #include "ppc_rt.h"
 #include "rom_zip.h"
+#include "scene_record.h"
 #include "runtime.h"
 #include "stats.h"
 #include "wheel.h"
@@ -108,7 +110,8 @@ struct DisplayClock {
 // method (frames dated when the game finished them and placed at the moment
 // the image is recorded, no delay for late frames)
 static const bool g_pacing_log = getenv("LW_PACING") != nullptr;
-static std::atomic<float> g_build_ms{0}, g_build_worst_ms{0};   // building the 3D scenes (out/slow.log)
+static std::atomic<float> g_build_ms{0}, g_build_worst_ms{0};   // building the 3D scenes, both halves (out/slow.log)
+static std::atomic<float> g_build_front_ms{0}, g_build_back_ms{0};   // ... and each half, on its own thread
 static int g_tex_rows_second = 0;   // texture RAM rows uploaded this second (out/slow.log)
 
 // Debugging aid: LW_FRAMELOG=path writes one line per present to that file
@@ -334,6 +337,138 @@ static void apply_picture_options(R3DRenderer& renderer, const Options& o) {
     renderer.set_sharpen(o.sharpen ? 0.5f : 0.0f);
 }
 
+// A scene's fingerprint (SR2_SCENE_HASH): its vertices and back faces, not the
+// dust (random) nor the texture pack's slots (in the order its pictures finish loading)
+static uint64_t scene_fingerprint(const R3DScene& scene) {
+    uint64_t hash = 1469598103934665603ull;
+    auto mix = [&](const std::vector<R3DVertex>& list) {
+        for (const R3DVertex& x : list) {
+            if (x.flags & R3D_DUST) continue;
+            R3DVertex y = x;
+            y.replace = 0;
+            const unsigned char* b = reinterpret_cast<const unsigned char*>(&y);
+            for (size_t k = 0; k < sizeof y; k++) hash = (hash ^ b[k]) * 1099511628211ull;
+        }
+    };
+    mix(scene.vertices);
+    mix(scene.backs);
+    return hash;
+}
+
+// SR2_SCENE_BENCH (main): a recorded drive's scenes built again, one after
+// another as fast as they go, on two threads a frame apart as the game does
+// (SR2_SCENE_BENCH_ONE=1: on one). Each frame's stages to LW_FRAMELOG (R, K,
+// and with SR2_SCENE_HASH=1 H lines, as in the game); the times in the console
+static int scene_bench(const char* path, R3DSceneBuilder& builder, TexturePack* pack) {
+    SceneReader reader;
+    if (!reader.open(path)) {
+        fprintf(stderr, "Could not read the scene recording %s\n", path);
+        return 1;
+    }
+    const bool one = getenv("SR2_SCENE_BENCH_ONE") && atoi(getenv("SR2_SCENE_BENCH_ONE")) == 1;
+    const bool hash_on = getenv("SR2_SCENE_HASH") != nullptr;
+    struct Slot {
+        std::shared_ptr<R3DFrameState> state = std::make_shared<R3DFrameState>();
+        R3DScene scene;
+        R3DSceneBuilder::Part part;
+        double front_ms = 0;
+    };
+    Slot slots[3];
+    std::vector<float> fronts, backs, stages[7];
+    double wall_from = qpc_seconds();
+    uint64_t hashed_before = ~0ull;
+    auto back = [&](Slot& sl) {
+        double from = qpc_seconds();
+        builder.build_back(sl.scene, sl.part);
+        double back_ms = (qpc_seconds() - from) * 1000;
+        fronts.push_back(float(sl.front_ms));
+        backs.push_back(float(back_ms));
+        const float* st = builder.stage_ms();
+        for (int k = 0; k < 7; k++) stages[k].push_back(st[k]);
+        frame_log("R %llu %.6f %.3f %.3f  nodes %.2f track %.2f screen %.2f pack %.2f pair %.2f smooth %.2f sync %.2f front %.2f back %.2f  polys %zu\n",
+                  (unsigned long long)sl.state->frame, qpc_seconds(), sl.front_ms + back_ms, std::max(sl.front_ms, back_ms), st[0],
+                  st[1], st[2], st[3], st[4], st[5], st[6], sl.front_ms, back_ms, sl.scene.polygons);
+        const float* lm = builder.link_ms();
+        const uint32_t* lc = builder.link_counts();
+        frame_log("K %llu copies %.2f inst %.2f verts %.2f glows %.2f backs %.2f grid %.2f keep %.2f  groups %u pairs %u verts %u backs %u glows %u rings %u\n",
+                  (unsigned long long)sl.state->frame, lm[0], lm[1], lm[2], lm[3], lm[4], lm[5], lm[6], lc[0], lc[1], lc[2], lc[3], lc[4],
+                  builder.glow_rings());
+        if (hash_on) {
+            frame_log("H %llu %llu %016llx\n", (unsigned long long)sl.state->frame, (unsigned long long)hashed_before,
+                      (unsigned long long)scene_fingerprint(sl.scene));
+            hashed_before = sl.state->frame;
+        }
+    };
+    // (two threads: the back half of the frame before beside this frame's front half)
+    std::mutex m;
+    std::condition_variable cv;
+    Slot* waiting = nullptr;
+    bool done = false;
+    std::thread back_thread;
+    if (!one)
+        back_thread = std::thread([&] {
+            for (;;) {
+                Slot* sl;
+                {
+                    std::unique_lock<std::mutex> lock(m);
+                    cv.wait(lock, [&] { return done || waiting; });
+                    if (!waiting) return;
+                    sl = waiting;
+                    waiting = nullptr;
+                }
+                cv.notify_all();
+                back(*sl);
+            }
+        });
+    size_t n = 0;
+    for (;; n++) {
+        Slot& sl = slots[n % 3];
+        SceneSettings set;
+        if (!reader.next(*sl.state, set)) break;
+        builder.set_fov_widened(set.fov_widened);
+        builder.set_hide_blob_shadows(set.hide_blob_shadows);
+        builder.set_forest(set.forest, set.sun, set.shadows);
+        builder.set_texture_pack(pack, &g_texture_ram);
+        builder.set_view_wide(set.view_wide);
+        double from = qpc_seconds();
+        builder.build_front(*sl.state, sl.scene, sl.part);
+        pack->take_new_images();
+        sl.front_ms = (qpc_seconds() - from) * 1000;
+        if (one) {
+            back(sl);
+            continue;
+        }
+        std::unique_lock<std::mutex> lock(m);
+        cv.wait(lock, [&] { return !waiting; });
+        waiting = &sl;
+        lock.unlock();
+        cv.notify_all();
+    }
+    {
+        std::lock_guard<std::mutex> lock(m);
+        done = true;
+    }
+    cv.notify_all();
+    if (back_thread.joinable()) back_thread.join();
+    double wall = qpc_seconds() - wall_from;
+    auto line = [](const char* name, std::vector<float> v) {
+        if (v.empty()) return;
+        std::sort(v.begin(), v.end());
+        double sum = 0;
+        for (float x : v) sum += x;
+        size_t over = size_t(v.end() - std::upper_bound(v.begin(), v.end(), 17.4f));
+        printf("  %-7s mean %6.2f  p50 %6.2f  p99 %6.2f  max %6.2f ms   over 17.4 ms: %zu\n", name, sum / v.size(), v[v.size() / 2],
+               v[std::min(v.size() - 1, v.size() * 99 / 100)], v.back(), over);
+    };
+    printf("[scene bench] %s: %zu frames in %.1f s (%s)\n", path, n, wall, one ? "one thread" : "two threads");
+    line("front", fronts);
+    line("back", backs);
+    static const char* names[7] = {"nodes", "track", "screen", "pack", "pair", "smooth", "sync"};
+    for (int k = 0; k < 7; k++) line(names[k], stages[k]);
+    fflush(stdout);
+    return 0;
+}
+
 int main(int argc, char** argv) {
     attach_parent_console();
     setvbuf(stdout, nullptr, _IONBF, 0);   // keep logs even if the process dies
@@ -510,6 +645,8 @@ int main(int argc, char** argv) {
             return 1;
         }
         printf("Snapshot %s (frame %llu)\n", g_opt.replay.c_str(), (unsigned long long)g_video_frame);
+    } else if (getenv("SR2_SCENE_BENCH") && *getenv("SR2_SCENE_BENCH")) {
+        // (a scene bench: the game does not run, nor touch the texture RAM)
     } else {
         // Records and achievements: real games only, never the scripted or cheated test runs
         if (g_opt.menu && g_auto.events.empty() && !stats_test) {
@@ -626,6 +763,20 @@ int main(int argc, char** argv) {
     builder.set_own_pictures(&pack);
     builder.own_texture(0x04F00100, {"res/forest/card.png", 0.0f, 2.0f / 3.0f, true, "res/forest/prototype.png"});
     builder.own_texture(0x02F80100, {"res/forest/card.png", 2.0f / 3.0f, 1.0f, true, "res/forest/prototype.png"});
+    // Debugging aid: SR2_SCENE_RECORD=file records the 3D scenes of the drive as
+    // the game makes them (scene_record.h); SR2_SCENE_BENCH=file builds those
+    // again one after another as fast as they go, nothing else running, and
+    // writes each frame's stages (and, with SR2_SCENE_HASH=1, its scene's
+    // fingerprint) to LW_FRAMELOG as the game does, the times in the console.
+    // SR2_SCENE_BENCH_ONE=1: both halves of each build on one thread (else on
+    // two, a frame apart, as the game builds them)
+    std::unique_ptr<SceneRecorder> scene_recorder;
+    if (const char* path = getenv("SR2_SCENE_RECORD"); path && *path) {
+        scene_recorder = std::make_unique<SceneRecorder>();
+        if (!scene_recorder->open(path)) scene_recorder.reset();
+    }
+    if (const char* path = getenv("SR2_SCENE_BENCH"); path && *path)
+        return scene_bench(path, builder, texture_pack());
     // The 2D layers of one vblank as the renderer takes them (compose_2d below)
     struct Layers2D {
         uint64_t frame = ~0ull;   // the vblank
@@ -1002,6 +1153,7 @@ int main(int argc, char** argv) {
     // the images went out unevenly). The interpolation delay follows when
     // the frames are ready (lateness), so it includes this work
     std::mutex prep_mutex;    // one composition and one scene build at a time
+    std::mutex back_build_mutex;   // one build_back at a time (the preparation thread's second thread, and builds here)
     std::mutex ready_mutex;   // ready_queue and ready_pictures
     // The frames made ready and not yet taken, in order. Each one is taken in
     // its turn: with only the newest kept, a frame was lost whenever the
@@ -1038,6 +1190,84 @@ int main(int argc, char** argv) {
         std::vector<std::shared_ptr<Prepared>> pool;   // reused once nobody else holds them
         std::shared_ptr<const R3DFrameState> done;
         uint64_t serial = 0;
+        // Two threads, a frame apart: this one reads each new game frame's
+        // scene (R3DSceneBuilder::build_front) and hands it to the one below,
+        // which pairs it with the frame before (build_back) while this one
+        // goes on with the next. Built whole on one thread, a frame took up
+        // to 23-26 ms by the Snowy stage's hairpin (with the rivals close),
+        // more than a game frame (17.4 ms): the frames came out unevenly and
+        // the picture stuttered. Each half takes 11-14 ms there.
+        // SR2_PREP_ONE=1: both halves on this thread, as before (to compare)
+        static const bool one_thread = getenv("SR2_PREP_ONE") && atoi(getenv("SR2_PREP_ONE")) == 1;
+        struct Handoff {
+            std::shared_ptr<Prepared> p;
+            R3DSceneBuilder::Part* part = nullptr;
+            NewPictures pictures;
+            double from = 0, front_ms = 0;
+        };
+        // (three Parts: one being filled here, one handed over and waiting, one in the back half)
+        R3DSceneBuilder::Part parts[3];
+        int next_part = 0;
+        std::mutex handoff_mutex;
+        std::condition_variable handoff_cv;
+        std::unique_ptr<Handoff> handoff;   // waiting for the back half (one at most)
+        bool back_stop = false;
+        auto finish = [&](Handoff& h) {   // the back half, the frame's log and its handing over
+            double back_from = qpc_seconds(), back_ms;
+            {
+                std::lock_guard<std::mutex> lock(back_build_mutex);
+                builder.build_back(h.p->scene, *h.part);
+                back_ms = (qpc_seconds() - back_from) * 1000;
+                double took = qpc_seconds() - h.from;
+                prep_us += uint64_t((h.front_ms + back_ms) * 1000);
+                prep_frames++;
+                g_build_ms = float(h.front_ms + back_ms);
+                g_build_front_ms = float(h.front_ms), g_build_back_ms = float(back_ms);
+                if (g_build_ms > g_build_worst_ms) g_build_worst_ms = g_build_ms.load();
+                // SR2_SCENE_HASH=1 (debugging aid): each scene's fingerprint (without the dust) and the
+                // frame it was paired with, to compare the two threads' scenes with SR2_PREP_ONE=1's
+                static const bool scene_hash = getenv("SR2_SCENE_HASH") != nullptr;
+                static uint64_t hashed_before = ~0ull;
+                if (scene_hash) {
+                    uint64_t hash = scene_fingerprint(h.p->scene);
+                    frame_log("H %llu %llu %016llx\n", (unsigned long long)h.p->state->frame, (unsigned long long)hashed_before,
+                              (unsigned long long)hash);
+                    hashed_before = h.p->state->frame;
+                }
+                const float* st = builder.stage_ms();
+                frame_log("R %llu %.6f %.3f %.3f  nodes %.2f track %.2f screen %.2f pack %.2f pair %.2f smooth %.2f sync %.2f front %.2f back %.2f  polys %zu\n",
+                          (unsigned long long)h.p->state->frame, qpc_seconds(), h.front_ms + back_ms, took * 1000, st[0], st[1],
+                          st[2], st[3], st[4], st[5], st[6], h.front_ms, back_ms, h.p->scene.polygons);
+                {   // the stage "pair" in parts (r3d_scene.h link_ms)
+                    const float* lm = builder.link_ms();
+                    const uint32_t* lc = builder.link_counts();
+                    frame_log("K %llu copies %.2f inst %.2f verts %.2f glows %.2f backs %.2f grid %.2f keep %.2f  groups %u pairs %u verts %u backs %u glows %u rings %u\n",
+                              (unsigned long long)h.p->state->frame, lm[0], lm[1], lm[2], lm[3], lm[4], lm[5], lm[6], lc[0], lc[1], lc[2], lc[3], lc[4], builder.glow_rings());
+                }
+            }
+            std::lock_guard<std::mutex> lock(ready_mutex);
+            ready_pictures.push_back(std::move(h.pictures));
+            h.p->ready_at = qpc_seconds();
+            if (prep_on) {
+                ready_queue.push_back(h.p);
+                if (ready_queue.size() > 8) ready_queue.pop_front();   // (nobody is taking them)
+            }
+        };
+        std::thread back_thread;
+        if (!one_thread)
+            back_thread = std::thread([&] {
+                for (;;) {
+                    std::unique_ptr<Handoff> h;
+                    {
+                        std::unique_lock<std::mutex> lock(handoff_mutex);
+                        handoff_cv.wait(lock, [&] { return back_stop || handoff; });
+                        if (back_stop) break;
+                        h = std::move(handoff);
+                    }
+                    handoff_cv.notify_all();
+                    finish(*h);
+                }
+            });
         while (!prep_stop) {
             std::shared_ptr<const R3DFrameState> state;
             {
@@ -1058,46 +1288,63 @@ int main(int argc, char** argv) {
             if (!p) pool.push_back(p = std::make_shared<Prepared>());
             p->state = state;
             p->serial = ++serial;
-            NewPictures pictures;
-            pictures.serial = p->serial;
+            auto h = std::make_unique<Handoff>();
+            h->p = p;
+            h->part = &parts[next_part];
+            next_part = (next_part + 1) % 3;
+            h->pictures.serial = p->serial;
             {
                 std::lock_guard<std::mutex> lock(prep_mutex);
                 take_snapshot(state->vblank, p->layers);   // the 2D layers of the frame's vblank
                 std::future<void> layers;
                 if (p->layers.frame != ~0ull)
                     layers = std::async(std::launch::async, [&] { compose_2d(p->layers); });
-                double from = qpc_seconds();
-                builder.set_fov_widened(g_wide_applied);
-                builder.set_hide_blob_shadows(g_opt.shadows && g_opt.ray_tracing >= 1 && renderer.ray_tracing_available());
-                builder.set_forest(forest_race(), g_opt.sun, g_opt.shadows);
+                h->from = qpc_seconds();
+                SceneSettings set;
+                set.fov_widened = g_wide_applied;
+                set.hide_blob_shadows = g_opt.shadows && g_opt.ray_tracing >= 1 && renderer.ray_tracing_available();
+                set.forest = forest_race(), set.sun = g_opt.sun, set.shadows = g_opt.shadows;
+                set.view_wide = g_opt.max_aspect > 4.0f / 3.0f + 0.01f ? std::max(1.0f, g_wide_view.load()) : 1.0f;
+                builder.set_fov_widened(set.fov_widened);
+                builder.set_hide_blob_shadows(set.hide_blob_shadows);
+                builder.set_forest(set.forest, set.sun, set.shadows);
                 builder.set_texture_pack(texture_pack(), &g_texture_ram);
-                builder.set_view_wide(g_opt.max_aspect > 4.0f / 3.0f + 0.01f ? std::max(1.0f, g_wide_view.load()) : 1.0f);
-                builder.build(*state, p->scene);
-                double built_at = qpc_seconds();
-                pictures.replacements = pack.take_new_images();
-                if (layers.valid()) layers.get();
-                double took = qpc_seconds() - from;
-                prep_us += uint64_t(took * 1e6);
-                prep_frames++;
-                g_build_ms = float(took * 1000);
-                if (took * 1000 > g_build_worst_ms) g_build_worst_ms = float(took * 1000);
-                const float* st = builder.stage_ms();
-                frame_log("R %llu %.6f %.3f %.3f  nodes %.2f track %.2f screen %.2f pack %.2f pair %.2f smooth %.2f sync %.2f  polys %zu\n",
-                          (unsigned long long)state->frame, qpc_seconds(), (built_at - from) * 1000, took * 1000, st[0],
-                          st[1], st[2], st[3], st[4], st[5], st[6], p->scene.polygons);
-                pictures.overlays.swap(p->layers.overlays);
-                pictures.sky.swap(p->layers.sky_pictures);
+                builder.set_view_wide(set.view_wide);
+                if (scene_recorder) {   // (SR2_SCENE_RECORD: racing only, not the menus nor the attract)
+                    const uint32_t car = rd32(game_ram::PLAYER_CAR);
+                    // (SR2_DEBUG_JUMP's race is in the attract's sequence: its car is enough)
+                    static const bool debug_race = getenv("SR2_DEBUG_JUMP") && *getenv("SR2_DEBUG_JUMP");
+                    bool racing = !g_in_attract && rd32(game_ram::SEQUENCE) == 1 && rd32(game_ram::PHASE) == 1;
+                    if ((racing || debug_race) && car != 0 && car < 0x800000)
+                        scene_recorder->add(state, set);
+                }
+                builder.build_front(*state, p->scene, *h->part);
+                h->pictures.replacements = pack.take_new_images();
+                if (layers.valid()) layers.get();   // (one composition at a time: before prep_mutex is let go)
+                h->front_ms = (qpc_seconds() - h->from) * 1000;
+                h->pictures.overlays.swap(p->layers.overlays);
+                h->pictures.sky.swap(p->layers.sky_pictures);
                 p->layers.overlays.clear();
                 p->layers.sky_pictures.clear();
             }
-            std::lock_guard<std::mutex> lock(ready_mutex);
-            ready_pictures.push_back(std::move(pictures));
-            p->ready_at = qpc_seconds();
-            if (prep_on) {
-                ready_queue.push_back(p);
-                if (ready_queue.size() > 8) ready_queue.pop_front();   // (nobody is taking them)
+            if (one_thread) {
+                finish(*h);
+                continue;
             }
+            {
+                std::unique_lock<std::mutex> lock(handoff_mutex);
+                handoff_cv.wait(lock, [&] { return !handoff || prep_stop; });
+                if (prep_stop) break;
+                handoff = std::move(h);
+            }
+            handoff_cv.notify_all();
         }
+        {
+            std::lock_guard<std::mutex> lock(handoff_mutex);
+            back_stop = true;
+        }
+        handoff_cv.notify_all();
+        if (back_thread.joinable()) back_thread.join();
     });
     // LW_FRAMELOG: a thread notes when each present reaches the screen
     std::atomic<uint64_t> presented_id{0};
@@ -1911,6 +2158,7 @@ int main(int argc, char** argv) {
                 }
             } else {
                 std::lock_guard<std::mutex> lock(prep_mutex);
+                std::lock_guard<std::mutex> back_lock(back_build_mutex);
                 builder.set_fov_widened(g_wide_applied);
                 builder.set_hide_blob_shadows(g_opt.shadows && g_opt.ray_tracing >= 1 && renderer.ray_tracing_available());
                 builder.set_forest(forest_race(), g_opt.sun, g_opt.shadows);
@@ -2037,9 +2285,10 @@ int main(int argc, char** argv) {
                     // make the next second slow too)
                     std::string slow_text;
                     char line[512];
-                    snprintf(line, sizeof line, "frame %llu: game %.1f fps, %d presents, worst gap %.0f ms, build %.1f ms (worst %.1f), %zu polygons\n",
+                    snprintf(line, sizeof line, "frame %llu: game %.1f fps, %d presents, worst gap %.0f ms, build %.1f ms (front %.1f + back %.1f; worst %.1f), %zu polygons\n",
                             (unsigned long long)built->frame, game_fps, second_presents, worst_gap * 1000,
-                            g_build_ms.load(), g_build_worst_ms.exchange(0), scene ? scene->polygons : size_t(0));
+                            g_build_ms.load(), g_build_front_ms.load(), g_build_back_ms.load(), g_build_worst_ms.exchange(0),
+                            scene ? scene->polygons : size_t(0));
                     slow_text += line;
                     std::string gpu = renderer.worst_gpu_frame();
                     if (!gpu.empty()) slow_text += "    " + gpu + "; texture rows uploaded " + std::to_string(g_tex_rows_second) + "\n";

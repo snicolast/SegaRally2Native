@@ -7,9 +7,11 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
 #include <unordered_map>
 #ifdef _WIN32
 #include <intrin.h>   // __popcnt: MSVC knows it without this, clang for Windows does not
@@ -89,6 +91,11 @@ uint32_t R3DSceneBuilder::model_word(uint32_t addr) const {
 }
 
 void R3DSceneBuilder::build(const R3DFrameState& state, R3DScene& out) {
+    build_front(state, out, own_part_);
+    build_back(out, own_part_);
+}
+
+void R3DSceneBuilder::build_front(const R3DFrameState& state, R3DScene& out, Part& part) {
     rd_.reset(state);
     out_ = &out;
     keys_.clear();
@@ -244,15 +251,31 @@ void R3DSceneBuilder::build(const R3DFrameState& state, R3DScene& out) {
         v.has_prev_lens = true;
         for (int k = 0; k < 4; k++) v.prev_lens[k] = was[k];
     }
+    auto t4a = clock::now();
+    part.keys.swap(keys_);
+    part.back_keys.swap(back_keys_);
+    part.instances.swap(viewport_instances_);
+    part.texture_ram = texture_ram_;
+    part.ms[0] = ms(t0, t1), part.ms[1] = ms(t1, t2), part.ms[2] = ms(t2, t3), part.ms[3] = ms(t3, t4) + ms(t4, t4a);
+}
+
+void R3DSceneBuilder::build_back(R3DScene& out, Part& part) {
+    using clock = std::chrono::steady_clock;
+    auto ms = [](clock::time_point a, clock::time_point b) { return std::chrono::duration<float, std::milli>(b - a).count(); };
+    auto t4 = clock::now();
+    link_keys_.swap(part.keys);
+    link_back_keys_.swap(part.back_keys);
+    link_instances_.swap(part.instances);
     link_previous(out);
     static const bool no_smooth = getenv("SR2_NO_SMOOTH") != nullptr, no_sync = getenv("SR2_NO_SYNC") != nullptr;
     auto t4b = clock::now();
     if (!no_smooth) smooth_car_normals(out);
     auto t4c = clock::now();
     if (!no_sync) sync_car_layers(out);
-    r3d_sr2_dust(out, viewport_instances_, texture_ram_);   // adds vertices: after the pairing
+    r3d_sr2_dust(out, link_instances_, part.texture_ram);   // adds vertices: after the pairing
     auto t5 = clock::now();
-    stage_ms_[0] = ms(t0, t1), stage_ms_[1] = ms(t1, t2), stage_ms_[2] = ms(t2, t3), stage_ms_[3] = ms(t3, t4), stage_ms_[4] = ms(t4, t4b), stage_ms_[5] = ms(t4b, t4c), stage_ms_[6] = ms(t4c, t5);
+    for (int k = 0; k < 4; k++) stage_ms_[k] = part.ms[k];
+    stage_ms_[4] = ms(t4, t4b), stage_ms_[5] = ms(t4b, t4c), stage_ms_[6] = ms(t4c, t5);
 }
 
 // Sega Rally 2: the game keeps the player's car above the road it draws: its
@@ -698,16 +721,16 @@ void R3DSceneBuilder::pair_copies(const R3DScene& out) {
     for (auto& [path, list] : now) list.clear();
     for (auto& [path, list] : before) list.clear();
     rekey.clear();
-    for (auto& list : viewport_instances_)
+    for (auto& list : link_instances_)
         for (R3DInstance& in : list) now[in.path].push_back(&in);
     for (const PrevInstance& p : prev_instances_) before[p.path].push_back(&p);
     // Each model's place in the world (the world's viewport: world axis k, in
     // view space, is world_axes[3k..3k+2])
-    for (size_t vi = 0; vi < viewport_instances_.size(); vi++) {
+    for (size_t vi = 0; vi < link_instances_.size(); vi++) {
         const R3DViewport* wv = nullptr;
         for (const R3DViewport& v : out.viewports)
             if (v.build_index == vi && v.world) wv = &v;
-        for (R3DInstance& in : viewport_instances_[vi]) {
+        for (R3DInstance& in : link_instances_[vi]) {
             in.has_world = wv != nullptr;
             if (!wv) continue;
             for (int k = 0; k < 3; k++)
@@ -724,8 +747,8 @@ void R3DSceneBuilder::pair_copies(const R3DScene& out) {
     // other one's place, or with none, and the heads wobbled in the cabin like
     // rag dolls. A copy rides on the biggest model within 3 m turned its own
     // way (not the scenery's): a car's bodywork
-    for (size_t vi = 0; vi < viewport_instances_.size() && !copies_as_is; vi++) {
-        auto& list = viewport_instances_[vi];
+    for (size_t vi = 0; vi < link_instances_.size() && !copies_as_is; vi++) {
+        auto& list = link_instances_[vi];
         const float* world = nullptr;
         const R3DViewport* vp = nullptr;
         for (const R3DViewport& v : out.viewports)
@@ -807,6 +830,7 @@ void R3DSceneBuilder::pair_copies(const R3DScene& out) {
                 if (copies[a]->key == old[b]->key) d *= 0.5f;
                 pairs.push_back({d, a, b});
             }
+        link_counts_[0]++, link_counts_[1] += uint32_t(pairs.size());
         std::sort(pairs.begin(), pairs.end(), [](const Pair& x, const Pair& y) { return x.d < y.d; });
         std::vector<uint32_t> key(copies.size(), 0);
         std::vector<bool> paired(copies.size()), taken(old.size());
@@ -854,7 +878,7 @@ void R3DSceneBuilder::pair_copies(const R3DScene& out) {
     {
         std::unordered_set<uint32_t> prev_keys, now_keys;
         for (const PrevInstance& p : prev_instances_) prev_keys.insert(p.key);
-        for (const auto& list : viewport_instances_)
+        for (const auto& list : link_instances_)
             for (const R3DInstance& in : list) now_keys.insert(in.key);
         std::unordered_map<uint32_t, std::vector<const PrevInstance*>> by_model;
         for (const PrevInstance& p : prev_instances_)
@@ -866,7 +890,7 @@ void R3DSceneBuilder::pair_copies(const R3DScene& out) {
             // the Death Star's trench)
             std::unordered_map<uint32_t, uint32_t> back;
             for (auto& [from, to] : rekey) back[to] = from;
-            for (auto& list : viewport_instances_)
+            for (auto& list : link_instances_)
                 for (R3DInstance& in : list) {
                     if (prev_keys.count(in.key) || placed_.count(in.key)) continue;   // (nor a copy put somewhere new)
                     auto it = by_model.find(in.start);
@@ -893,7 +917,7 @@ void R3DSceneBuilder::pair_copies(const R3DScene& out) {
     if (!rekey.empty()) {
         uint32_t last = 0, to = 0;   // a model's vertices come together: one lookup per run
         bool have = false, found = false;
-        for (uint64_t& k : keys_) {
+        for (uint64_t& k : link_keys_) {
             uint32_t hi = uint32_t(k >> 32);
             if (!have || hi != last) {
                 auto it = rekey.find(hi);
@@ -904,7 +928,7 @@ void R3DSceneBuilder::pair_copies(const R3DScene& out) {
             if (found) k = uint64_t(to) << 32 | (k & 0xFFFFFFFFull);
         }
         have = false;
-        for (uint64_t& k : back_keys_) {
+        for (uint64_t& k : link_back_keys_) {
             uint32_t hi = uint32_t(k >> 32);
             if (!have || hi != last) {
                 auto it = rekey.find(hi);
@@ -916,7 +940,7 @@ void R3DSceneBuilder::pair_copies(const R3DScene& out) {
         }
     }
     prev_instances_.clear();
-    for (const auto& list : viewport_instances_)
+    for (const auto& list : link_instances_)
         for (const R3DInstance& in : list)
             prev_instances_.push_back({in.key, in.path, in.start, {in.origin[0], in.origin[1], in.origin[2]},
                                        {in.ride[0], in.ride[1], in.ride[2]}, in.ride_on,
@@ -928,16 +952,22 @@ void R3DSceneBuilder::pair_copies(const R3DScene& out) {
 // Neither are models that turned a lot since the previous frame (wheels):
 // blending their vertices in a straight line folds the polygons.
 void R3DSceneBuilder::link_previous(R3DScene& out) {
+    using lclock = std::chrono::steady_clock;
+    auto lms = [](lclock::time_point a, lclock::time_point b) { return std::chrono::duration<float, std::milli>(b - a).count(); };
+    for (uint32_t& c : link_counts_) c = 0;
+    glow_rings_ = 0;
+    auto l0 = lclock::now();
     out.moving = 0;
     pair_copies(out);
+    auto l1 = lclock::now();
     auto& axes = axes_;
     auto& spinning = spinning_;
     auto& origins = origins_;
     axes.clear();
     spinning.clear();
     origins.clear();
-    for (size_t vi = 0; vi < viewport_instances_.size(); vi++)
-        for (const R3DInstance& in : viewport_instances_[vi]) {
+    for (size_t vi = 0; vi < link_instances_.size(); vi++)
+        for (const R3DInstance& in : link_instances_[vi]) {
             std::array<float, 9>& a = axes[in.key];
             memcpy(a.data(), in.axes, sizeof(in.axes));
             origins[in.key] = {in.origin[0], in.origin[1], in.origin[2]};
@@ -965,6 +995,7 @@ void R3DSceneBuilder::link_previous(R3DScene& out) {
         }
     prev_axes_.swap(axes);
     prev_origins_.swap(origins);
+    auto l2 = lclock::now();
     // One entry per polygon (its key without the corner, the low 3 bits:
     // its first vertex), its corners following it; a vertex's partner is
     // checked by its whole key (a per-vertex map took most of the frame
@@ -1000,7 +1031,7 @@ void R3DSceneBuilder::link_previous(R3DScene& out) {
     for (size_t i = 0; i < out.vertices.size(); i++) {
         R3DVertex& v = out.vertices[i];
         memcpy(v.prev, v.pos, sizeof(v.pos));
-        uint64_t key = keys_[i], poly = key & ~7ull;
+        uint64_t key = link_keys_[i], poly = key & ~7ull;
         uint32_t corner = uint32_t(key & 7);
         if (corner == 0) index_.insert(poly, uint32_t(i));
         uint32_t hi = uint32_t(key >> 32);
@@ -1040,6 +1071,7 @@ void R3DSceneBuilder::link_previous(R3DScene& out) {
     // So do the copies the game put somewhere new this frame (pair_copies:
     // placed_), not followed from anywhere: left where this frame has them in
     // the view, they would ride along with the camera
+    auto l3 = lclock::now();
     static const bool no_glow_fix = getenv("SR2_GLOW_LINK") != nullptr;   // as before, to compare
     const R3DViewport* wv = nullptr;
     for (const R3DViewport& v : out.viewports)
@@ -1056,8 +1088,9 @@ void R3DSceneBuilder::link_previous(R3DScene& out) {
         std::vector<uint32_t> glows;
         for (auto [first, count] : {std::pair{wv->opaque_first, wv->opaque_count}, std::pair{wv->trans_first, wv->trans_count}})
             for (uint32_t i = first; i + 2 < first + count && i + 2 < out.vertices.size(); i += 3)
-                if ((out.vertices[i].flags & glow_mask) == glow || (!placed_.empty() && i < keys_.size() && placed_.count(uint32_t(keys_[i] >> 32))))
+                if ((out.vertices[i].flags & glow_mask) == glow || (!placed_.empty() && i < link_keys_.size() && placed_.count(uint32_t(link_keys_[i] >> 32))))
                     glows.push_back(i);
+        link_counts_[4] = uint32_t(glows.size());
         // The scenery round them (the lamp each halo is at), followed from last
         // frame by its own model: a halo moves as the scenery next to it does.
         // (The camera tracked from the scenery is a median of estimates a
@@ -1065,6 +1098,11 @@ void R3DSceneBuilder::link_previous(R3DScene& out) {
         // halos shook against their lamps.) In a grid of 3-unit cells, only
         // those round a glow
         const float CELL = 3.0f;
+        const float FINE = 0.5f;            // the finer grid's cells
+        const float MID = 1.5f;             // ... and a middle one, for what is not near
+        auto fine_key = [](int64_t x, int64_t y, int64_t z) {
+            return (uint64_t(x) * 0x9E3779B97F4A7C15ull) ^ (uint64_t(y) * 0xC2B2AE3D27D4EB4Full) ^ (uint64_t(z) * 0x165667B19E3779F9ull);
+        };
         auto cell_key = [&](const float* p) {
             int64_t x = int64_t(std::floor(p[0] / CELL)), y = int64_t(std::floor(p[1] / CELL)), z = int64_t(std::floor(p[2] / CELL));
             return uint64_t(x * 73856093) ^ uint64_t(y * 19349663) ^ uint64_t(z * 83492791);
@@ -1073,53 +1111,253 @@ void R3DSceneBuilder::link_previous(R3DScene& out) {
             for (int k = 0; k < 3; k++)
                 c[k] = (out.vertices[t].pos[k] + out.vertices[t + 1].pos[k] + out.vertices[t + 2].pos[k]) * (1.0f / 3.0f);
         };
-        std::unordered_set<uint64_t> near_cells;
-        std::unordered_map<uint64_t, std::vector<uint32_t>> grid;
+        // (the scenery a glow may follow: not a glow, not a person; the other
+        // cars, by their shiny paint and glass, are kept to tell their exhaust
+        // flames; the people and the rest that turn their own way are not scenery)
+        auto follows = [&](const R3DVertex& x) {
+            if ((x.flags & glow_mask) == glow) return false;
+            bool car = (x.flags & R3D_CAR) || (x.flags & (R3D_ACTOR | R3D_SPECULAR)) == (R3D_ACTOR | R3D_SPECULAR);
+            if (!car && (x.flags & R3D_ACTOR)) return false;
+            if (!car && x.prev[0] == x.pos[0] && x.prev[1] == x.pos[1] && x.prev[2] == x.pos[2]) return false;   // (not followed)
+            return true;
+        };
+        // The cells round the glows (27 each) get a number in an open-addressing
+        // table, and the scenery's corners in them are listed cell after cell, in
+        // vertex order (as std::unordered_set / unordered_map built every frame,
+        // they took up to 10 ms of the frame's preparation with Snowy's 10000
+        // glows, the stutter before its hairpin). The search below visits the
+        // same cells in the same order: the same nearest corner
+        CellTable& cells = glow_cells_;
+        bool have_grid = false;
+        // With many glows (snow thrown up on Snowy, 10000 of them) the work for
+        // each glow goes out to a few threads in blocks: each glow's own, the
+        // frame only read
+        static const unsigned GLOW_THREADS = std::clamp(std::thread::hardware_concurrency() / 2, 1u, 4u);
+        auto in_blocks = [&](auto&& each) {   // each(j) for every glow j
+            const size_t BLOCK = 256;
+            const size_t blocks = (glows.size() + BLOCK - 1) / BLOCK;
+            std::atomic<size_t> next{0};
+            auto work = [&] {
+                for (size_t b; (b = next.fetch_add(1)) < blocks;)
+                    for (size_t j = b * BLOCK; j < std::min(glows.size(), (b + 1) * BLOCK); j++) each(j);
+            };
+            const unsigned helpers = glows.size() >= 1024 ? unsigned(std::min<size_t>(GLOW_THREADS - 1, blocks - 1)) : 0;
+            std::vector<std::thread> pool;
+            for (unsigned k = 0; k < helpers; k++) pool.emplace_back(work);
+            work();
+            for (std::thread& th : pool) th.join();
+        };
         if (!cut && !glows.empty()) {
-            for (uint32_t t : glows) {
+            // The 27 cells round each glow (as the search below reckons them)
+            std::vector<uint64_t>& around_all = glow_around_;
+            around_all.resize(glows.size() * 27);
+            in_blocks([&](size_t j) {
                 float c[3];
-                centre(t, c);
+                centre(glows[j], c);
+                uint64_t* a = &around_all[j * 27];
                 for (int dx = -1; dx <= 1; dx++)
                     for (int dy = -1; dy <= 1; dy++)
                         for (int dz = -1; dz <= 1; dz++) {
                             float q[3] = {c[0] + dx * CELL, c[1] + dy * CELL, c[2] + dz * CELL};
-                            near_cells.insert(cell_key(q));
+                            *a++ = cell_key(q);
                         }
+            });
+            // (snow's glows crowd into few cells: a key met lately is not
+            // inserted again, and the table grows as it needs from room for a
+            // few a glow. Made for all 27 of every glow, its 10 MB were filled and
+            // met at random, out of the cache)
+            cells.reset(glows.size() * 2);
+            uint64_t recent[1024];
+            std::fill(std::begin(recent), std::end(recent), ~0ull);
+            for (uint64_t key : around_all) {
+                uint64_t& r = recent[(key * 0x9E3779B97F4A7C15ull) >> 54];
+                if (r == key) continue;
+                r = key;
+                cells.insert(key);
             }
+            auto& hits = glow_hits_;
+            hits.clear();
+            // (a corner repeated at the same place, by the next polygon sharing
+            // it, never wins over the first: the search takes a nearer one only)
+            KeyIndex& seen = glow_seen_;
+            seen.reset(wv->opaque_count);
+            auto bits = [](const float* p) {
+                uint32_t b[3];
+                memcpy(b, p, 12);
+                return (uint64_t(b[0]) * 0x9E3779B97F4A7C15ull) ^ (uint64_t(b[1]) * 0xC2B2AE3D27D4EB4Full) ^ (uint64_t(b[2]) * 0x165667B19E3779F9ull);
+            };
             for (uint32_t i = wv->opaque_first; i < wv->opaque_first + wv->opaque_count && i < out.vertices.size(); i++) {
                 const R3DVertex& x = out.vertices[i];
-                if ((x.flags & glow_mask) == glow) continue;
-                // (the other cars, by their shiny paint and glass, are kept to
-                // tell their exhaust flames; the people and the rest that turn
-                // their own way are not scenery)
-                bool car = (x.flags & R3D_CAR) || (x.flags & (R3D_ACTOR | R3D_SPECULAR)) == (R3D_ACTOR | R3D_SPECULAR);
-                if (!car && (x.flags & R3D_ACTOR)) continue;
-                if (!car && x.prev[0] == x.pos[0] && x.prev[1] == x.pos[1] && x.prev[2] == x.pos[2]) continue;   // (not followed)
-                uint64_t key = cell_key(x.pos);
-                if (near_cells.count(key)) grid[key].push_back(i);
+                if (!follows(x)) continue;
+                uint32_t id = cells.find(cell_key(x.pos));
+                if (id == CellTable::EMPTY) continue;
+                uint64_t b = bits(x.pos);
+                uint32_t f = seen.find(b);
+                if (f != KeyIndex::EMPTY && memcmp(out.vertices[f].pos, x.pos, 12) == 0) continue;
+                if (f == KeyIndex::EMPTY) seen.insert(b, i);
+                hits.push_back({id, i});
             }
+            // ... and the same corners in a finer grid (half a unit), to search
+            // outwards from a glow and stop once nothing nearer can be left: with
+            // thousands of glows (snow thrown up) round a car's detailed model,
+            // every glow went through every corner within 3 units, 40-50 ms a frame
+            CellTable& fine = glow_fine_;
+            fine.reset(hits.size());
+            auto& fine_of = glow_fine_of_;
+            fine_of.resize(hits.size());
+            for (size_t k = 0; k < hits.size(); k++) {
+                const float* p = out.vertices[hits[k].second].pos;
+                uint64_t fk = fine_key(int64_t(std::floor(p[0] / FINE)), int64_t(std::floor(p[1] / FINE)), int64_t(std::floor(p[2] / FINE)));
+                fine.insert(fk);
+                fine_of[k] = fine.find(fk);
+            }
+            auto& fstart = glow_fine_start_;
+            fstart.assign(size_t(fine.count) + 1, 0);
+            for (uint32_t id : fine_of) fstart[id + 1]++;
+            for (size_t k = 1; k < fstart.size(); k++) fstart[k] += fstart[k - 1];
+            auto& ffill = glow_fill_;
+            ffill.assign(fstart.begin(), fstart.end() - 1);
+            glow_fine_list_.resize(hits.size());
+            for (size_t k = 0; k < hits.size(); k++) glow_fine_list_[ffill[fine_of[k]]++] = hits[k].second;
+            CellTable& mid = glow_mid_;
+            mid.reset(hits.size());
+            for (size_t k = 0; k < hits.size(); k++) {
+                const float* p = out.vertices[hits[k].second].pos;
+                uint64_t mk = fine_key(int64_t(std::floor(p[0] / MID)), int64_t(std::floor(p[1] / MID)), int64_t(std::floor(p[2] / MID)));
+                mid.insert(mk);
+                fine_of[k] = mid.find(mk);
+            }
+            auto& mstart = glow_mid_start_;
+            mstart.assign(size_t(mid.count) + 1, 0);
+            for (uint32_t id : fine_of) mstart[id + 1]++;
+            for (size_t k = 1; k < mstart.size(); k++) mstart[k] += mstart[k - 1];
+            ffill.assign(mstart.begin(), mstart.end() - 1);
+            glow_mid_list_.resize(hits.size());
+            for (size_t k = 0; k < hits.size(); k++) glow_mid_list_[ffill[fine_of[k]]++] = hits[k].second;
+            auto& start = glow_start_;
+            start.assign(size_t(cells.count) + 1, 0);
+            for (auto& h : hits) start[h.first + 1]++;
+            for (size_t k = 1; k < start.size(); k++) start[k] += start[k - 1];
+            auto& fill = glow_fill_;
+            fill.assign(start.begin(), start.end() - 1);
+            glow_list_.resize(hits.size());
+            for (auto& h : hits) glow_list_[fill[h.first]++] = h.second;
+            have_grid = !hits.empty();
         }
-        for (uint32_t t : glows) {
-            // How the scenery nearest its middle moved (none within 3 units:
-            // as the camera did)
-            float c[3], move[3] = {0, 0, 0};
-            centre(t, c);
+        // The scenery nearest each glow's middle (none within 3 units: nullptr),
+        // found first for all of them, on several threads when there are many:
+        // the search only reads the frame (corners' places and flags), each glow's
+        // on its own, so the same corner whichever thread finds it. (Snow thrown
+        // up on Snowy, 10000 glows: up to 24 ms a frame on one thread, the
+        // stutter round its hairpin and wherever the cars throw up much of it)
+        auto nearest = [&](size_t j, uint32_t& rings) -> const R3DVertex* {
+            float c[3];
+            centre(glows[j], c);
             const R3DVertex* near = nullptr;
-            if (!grid.empty()) {
-                float best = CELL * CELL;
-                for (int dx = -1; dx <= 1; dx++)
-                    for (int dy = -1; dy <= 1; dy++)
-                        for (int dz = -1; dz <= 1; dz++) {
-                            float q[3] = {c[0] + dx * CELL, c[1] + dy * CELL, c[2] + dz * CELL};
-                            auto it = grid.find(cell_key(q));
-                            if (it == grid.end()) continue;
-                            for (uint32_t n : it->second) {
-                                const float* p = out.vertices[n].pos;
-                                float e[3] = {p[0] - c[0], p[1] - c[1], p[2] - c[2]};
-                                if (dot3(e, e) < best) best = dot3(e, e), near = &out.vertices[n];
+            if (have_grid) {
+                // The 27 cells round it, in the order the search has always
+                // visited them: the nearest corner within 3 units, the first met
+                // in that order at that distance
+                const uint64_t* around = &glow_around_[j * 27];
+                uint32_t ids[27];
+                size_t total = 0;
+                for (int nk = 0; nk < 27; nk++) {
+                    ids[nk] = cells.find(around[nk]);
+                    if (ids[nk] != CellTable::EMPTY) total += glow_start_[ids[nk] + 1] - glow_start_[ids[nk]];
+                }
+                auto every = [&] {   // through all of them, in that order
+                    float best = CELL * CELL;
+                    const R3DVertex* found = nullptr;
+                    for (int a = 0; a < 27; a++) {
+                        if (ids[a] == CellTable::EMPTY) continue;
+                        for (uint32_t k = glow_start_[ids[a]]; k < glow_start_[ids[a] + 1]; k++) {
+                            uint32_t n = glow_list_[k];
+                            const float* p = out.vertices[n].pos;
+                            float e[3] = {p[0] - c[0], p[1] - c[1], p[2] - c[2]};
+                            if (dot3(e, e) < best) best = dot3(e, e), found = &out.vertices[n];
+                        }
+                    }
+                    return found;
+                };
+                if (total <= 48) {
+                    near = every();
+                } else {
+                    // Outwards from it, cell after cell of a grid, skipping those
+                    // that cannot hold a corner as near as the nearest found: first
+                    // the fine grid's two rings (all within a unit), then, if that is
+                    // not settled, the middle grid's three (past 3 units). Of those at
+                    // the same distance, the one met first in the old order: by
+                    // which of the 27 cells it is in, then by its place in the list.
+                    // A corner in none of them was never looked at, and is not now.
+                    // (Snow thrown up off the road, thousands of glows a little away
+                    // from everything, went out ring after ring of the fine grid
+                    // alone, up to 3375 cells each: 20-40 ms a frame)
+                    float best = CELL * CELL;
+                    int best_at = 27;
+                    uint32_t best_n = ~0u;
+                    auto search = [&](const CellTable& tab, const std::vector<uint32_t>& st, const std::vector<uint32_t>& li, float size,
+                                      int rings) {
+                        int64_t g[3] = {int64_t(std::floor(c[0] / size)), int64_t(std::floor(c[1] / size)), int64_t(std::floor(c[2] / size))};
+                        auto gap = [&](int k, int64_t i) {   // from the middle to cell i along axis k, a hair under
+                            float lo = float(i) * size, hi = lo + size;
+                            return std::max({lo - c[k], c[k] - hi, 0.0f}) - 0.01f;
+                        };
+                        for (int64_t x = -rings; x <= rings; x++) {
+                            float ax = std::max(gap(0, g[0] + x), 0.0f);
+                            if (ax * ax > best) continue;
+                            for (int64_t y = -rings; y <= rings; y++) {
+                                float ay = std::max(gap(1, g[1] + y), 0.0f);
+                                if (ax * ax + ay * ay > best) continue;
+                                for (int64_t z = -rings; z <= rings; z++) {
+                                    float az = std::max(gap(2, g[2] + z), 0.0f);
+                                    if (ax * ax + ay * ay + az * az > best) continue;
+                                    uint32_t id = tab.find(fine_key(g[0] + x, g[1] + y, g[2] + z));
+                                    if (id == CellTable::EMPTY) continue;
+                                    for (uint32_t k = st[id]; k < st[id + 1]; k++) {
+                                        uint32_t n = li[k];
+                                        const float* p = out.vertices[n].pos;
+                                        float e[3] = {p[0] - c[0], p[1] - c[1], p[2] - c[2]};
+                                        float d = dot3(e, e);
+                                        if (d > best || d >= CELL * CELL) continue;
+                                        uint64_t key = cell_key(p);
+                                        int at = 0;
+                                        while (at < 27 && around[at] != key) at++;
+                                        if (at == 27) continue;
+                                        if (d < best || at < best_at || (at == best_at && n < best_n)) best = d, best_at = at, best_n = n;
+                                    }
+                                }
                             }
                         }
+                    };
+                    search(glow_fine_, glow_fine_start_, glow_fine_list_, FINE, 2);
+                    const float settled = 2 * FINE - 0.01f;   // (all within it seen)
+                    if (best >= settled * settled) {
+                        search(glow_mid_, glow_mid_start_, glow_mid_list_, MID, 3);
+                        rings++;
+                    }
+                    near = best_n != ~0u ? &out.vertices[best_n] : nullptr;
+                }
             }
+            return near;
+        };
+        std::vector<const R3DVertex*>& nears = glow_nears_;
+        nears.assign(glows.size(), nullptr);
+        if (have_grid) {
+            std::atomic<uint32_t> rings_all{0};
+            in_blocks([&](size_t j) {
+                uint32_t rings = 0;
+                nears[j] = nearest(j, rings);
+                if (rings) rings_all += rings;
+            });
+            glow_rings_ += rings_all.load();
+        }
+        for (size_t j = 0; j < glows.size(); j++) {
+            // How the scenery nearest its middle moved (none within 3 units:
+            // as the camera did)
+            const uint32_t t = glows[j];
+            float c[3], move[3] = {0, 0, 0};
+            centre(t, c);
+            const R3DVertex* near = nears[j];
             // On a car (its exhaust's flames): left as paired, it moves with the car
             if (near && ((near->flags & R3D_CAR) || (near->flags & (R3D_ACTOR | R3D_SPECULAR)) == (R3D_ACTOR | R3D_SPECULAR))) continue;
             if (near)
@@ -1164,14 +1402,15 @@ void R3DSceneBuilder::link_previous(R3DScene& out) {
     // where this frame has it, a frame's move ahead of its neighbours while
     // the camera turned: the sun shone through the gap, white lines that
     // flickered in the shadows, only with Smooth). SR2_BACK_LINKS=0: as before
+    auto l4 = lclock::now();
     static const bool back_links = !(getenv("SR2_BACK_LINKS") && atoi(getenv("SR2_BACK_LINKS")) == 0);
     const size_t vcount = out.vertices.size();
     std::vector<uint8_t> back_linked(out.backs.size(), 0);
     for (size_t i = 0; i < out.backs.size(); i++) {
         R3DVertex& v = out.backs[i];
         memcpy(v.prev, v.pos, sizeof(v.prev));
-        if (!back_links || i >= back_keys_.size()) continue;
-        uint64_t key = back_keys_[i], poly = key & ~7ull;
+        if (!back_links || i >= link_back_keys_.size()) continue;
+        uint64_t key = link_back_keys_[i], poly = key & ~7ull;
         uint32_t corner = uint32_t(key & 7);
         if (corner == 0) index_.insert(poly, uint32_t(vcount + i));
         auto spin = spinning.find(uint32_t(key >> 32));
@@ -1191,6 +1430,7 @@ void R3DSceneBuilder::link_previous(R3DScene& out) {
         memcpy(v.prev, p, sizeof(v.prev));
         back_linked[i] = 1;
     }
+    auto l5 = lclock::now();
     if (wv && prev_world_valid_) {
         const float *ax = wv->world_axes, *cam = wv->camera, *pax = prev_world_axes_, *pcam = prev_world_camera_;
         auto dot3 = [](const float* p, const float* q) { return p[0] * q[0] + p[1] * q[1] + p[2] * q[2]; };
@@ -1212,27 +1452,64 @@ void R3DSceneBuilder::link_previous(R3DScene& out) {
             // (open-addressing tables kept from frame to frame: two
             // std::unordered_map of some 20000 entries built every frame took
             // 2 ms of the frame's preparation at the Mountain's start)
+            auto cell_of = [&](const float* q, int64_t* c) {
+                for (int k = 0; k < 3; k++) c[k] = int64_t(std::floor(q[k] / CELL));
+            };
+            // Only the back corners not followed by their key need the tables,
+            // and only the corners facing the camera in the cells round them can
+            // be found there: those alone go in (all of them, some 90000 at
+            // Snowy's hairpin, took 2-3 ms a frame). Taken in the same order,
+            // each cell keeps the same first corner: the same result
+            auto& todo = back_todo_;
+            todo.clear();
+            for (size_t i = wv->back_first; i < end; i++)
+                if (!back_linked[i]) todo.push_back(uint32_t(i));
             KeyIndex& front = back_front_;        // a corner's position -> a vertex facing the camera there
             KeyIndex& near_front = back_near_;    // a grid cell -> one there
-            front.reset(size_t(wv->opaque_count) + wv->trans_count);
-            near_front.reset(size_t(wv->opaque_count) + wv->trans_count);
-            for (auto [first, count] : {std::pair{wv->opaque_first, wv->opaque_count}, std::pair{wv->trans_first, wv->trans_count}})
-                for (uint32_t i = first; i < first + count && i < out.vertices.size(); i++) {
+            if (!todo.empty()) {
+                CellTable& need = back_cells_;
+                need.reset(todo.size() * 27);
+                for (uint32_t i : todo) {
+                    const R3DVertex& v = out.backs[i];
+                    int64_t c[3];
+                    cell_of(v.pos, c);
+                    if (v.flags & (R3D_ACTOR | R3D_CAR)) {   // (found only where it is)
+                        need.insert(cell(c[0], c[1], c[2]));
+                        continue;
+                    }
+                    for (int dx = -1; dx <= 1; dx++)
+                        for (int dy = -1; dy <= 1; dy++)
+                            for (int dz = -1; dz <= 1; dz++) need.insert(cell(c[0] + dx, c[1] + dy, c[2] + dz));
+                }
+                auto& cand = back_cand_;
+                cand.clear();
+                for (auto [first, count] : {std::pair{wv->opaque_first, wv->opaque_count}, std::pair{wv->trans_first, wv->trans_count}})
+                    for (uint32_t i = first; i < first + count && i < out.vertices.size(); i++) {
+                        int64_t c[3];
+                        cell_of(out.vertices[i].pos, c);
+                        if (need.find(cell(c[0], c[1], c[2])) != CellTable::EMPTY) cand.push_back(i);
+                    }
+                front.reset(cand.size());
+                near_front.reset(cand.size());
+                for (uint32_t i : cand) {
                     const float* q = out.vertices[i].pos;
                     front.insert(bits(q), i);
                     if (out.vertices[i].flags & (R3D_ACTOR | R3D_CAR)) continue;
-                    near_front.insert(cell(int64_t(std::floor(q[0] / CELL)), int64_t(std::floor(q[1] / CELL)), int64_t(std::floor(q[2] / CELL))), i);
+                    int64_t c[3];
+                    cell_of(q, c);
+                    near_front.insert(cell(c[0], c[1], c[2]), i);
                 }
-            for (size_t i = wv->back_first; i < end; i++) {
-                R3DVertex& v = out.backs[i];
-                if (back_linked[i]) continue;
+            }
+            // Where a back corner goes last frame, by these tables
+            auto place = [&](const R3DVertex& v, const KeyIndex& front, const KeyIndex& near_front, float* prev) {
                 uint32_t f = front.find(bits(v.pos));
                 if (f != KeyIndex::EMPTY && memcmp(out.vertices[f].pos, v.pos, 12) == 0) {
-                    memcpy(v.prev, out.vertices[f].prev, sizeof(v.prev));
-                    continue;
+                    memcpy(prev, out.vertices[f].prev, 12);
+                    return;
                 }
-                if (v.flags & (R3D_ACTOR | R3D_CAR)) continue;
-                int64_t c[3] = {int64_t(std::floor(v.pos[0] / CELL)), int64_t(std::floor(v.pos[1] / CELL)), int64_t(std::floor(v.pos[2] / CELL))};
+                if (v.flags & (R3D_ACTOR | R3D_CAR)) return;
+                int64_t c[3];
+                cell_of(v.pos, c);
                 const R3DVertex* best = nullptr;
                 float best_d = CELL * CELL;
                 for (int dx = -1; dx <= 1; dx++)
@@ -1246,15 +1523,20 @@ void R3DSceneBuilder::link_previous(R3DScene& out) {
                             if (d < best_d) best_d = d, best = &o;
                         }
                 if (best) {
-                    for (int k = 0; k < 3; k++) v.prev[k] = v.pos[k] - (best->pos[k] - best->prev[k]);
-                    continue;
+                    for (int k = 0; k < 3; k++) prev[k] = v.pos[k] - (best->pos[k] - best->prev[k]);
+                    return;
                 }
                 float w[3];
                 for (int k = 0; k < 3; k++) w[k] = cam[k] + dot3(ax + k * 3, v.pos) - pcam[k];
-                for (int k = 0; k < 3; k++) v.prev[k] = w[0] * pax[k] + w[1] * pax[3 + k] + w[2] * pax[6 + k];
+                for (int k = 0; k < 3; k++) prev[k] = w[0] * pax[k] + w[1] * pax[3 + k] + w[2] * pax[6 + k];
+            };
+            for (uint32_t i : todo) {
+                R3DVertex& v = out.backs[i];
+                place(v, front, near_front, v.prev);
             }
         }
     }
+    auto l6 = lclock::now();
     prev_world_valid_ = wv != nullptr;
     if (wv) {
         memcpy(prev_world_axes_, wv->world_axes, sizeof(prev_world_axes_));
@@ -1266,11 +1548,64 @@ void R3DSceneBuilder::link_previous(R3DScene& out) {
     prev_positions_.resize(out.vertices.size() + out.backs.size());
     for (size_t i = 0; i < out.vertices.size(); i++) memcpy(prev_positions_[i].data(), out.vertices[i].pos, 12);
     for (size_t i = 0; i < out.backs.size(); i++) memcpy(prev_positions_[out.vertices.size() + i].data(), out.backs[i].pos, 12);
-    prev_keys_.assign(keys_.begin(), keys_.end());
+    prev_keys_.assign(link_keys_.begin(), link_keys_.end());
     prev_keys_.resize(out.vertices.size(), 0);
-    if (back_links) prev_keys_.insert(prev_keys_.end(), back_keys_.begin(), back_keys_.end());
+    if (back_links) prev_keys_.insert(prev_keys_.end(), link_back_keys_.begin(), link_back_keys_.end());
     prev_keys_.resize(prev_positions_.size(), 0);
     prev_front_count_ = out.vertices.size();
+    auto l7 = lclock::now();
+    link_counts_[2] = uint32_t(out.vertices.size()), link_counts_[3] = uint32_t(out.backs.size());
+    link_ms_[0] = lms(l0, l1), link_ms_[1] = lms(l1, l2), link_ms_[2] = lms(l2, l3), link_ms_[3] = lms(l3, l4);
+    link_ms_[4] = lms(l4, l5), link_ms_[5] = lms(l5, l6), link_ms_[6] = lms(l6, l7);
+}
+
+void R3DSceneBuilder::CellTable::reset(size_t n) {
+    size_t size = 1024;
+    while (size < 2 * n) size *= 2;
+    if (ids.size() != size) {
+        keys.resize(size);
+        ids.assign(size, EMPTY);
+        mask = uint32_t(size - 1);
+    } else {
+        std::fill(ids.begin(), ids.end(), EMPTY);
+    }
+    count = 0;
+}
+
+void R3DSceneBuilder::CellTable::insert(uint64_t key) {
+    // Past half full, twice the room, every key moved over with its number: an
+    // open table with no free slot left never ends a search (a glow adds up to 27
+    // cells, and glows spread apart fill a table made for 2 a glow)
+    if (size_t(count + 1) * 2 > ids.size()) {
+        std::vector<uint64_t> old_keys = std::move(keys);
+        std::vector<uint32_t> old_ids = std::move(ids);
+        const size_t size = std::max<size_t>(1024, old_ids.size() * 2);
+        keys.assign(size, 0);
+        ids.assign(size, EMPTY);
+        mask = uint32_t(size - 1);
+        for (size_t i = 0; i < old_ids.size(); i++) {
+            if (old_ids[i] == EMPTY) continue;
+            uint32_t at = uint32_t((old_keys[i] * 0x9E3779B97F4A7C15ull) >> 32) & mask;
+            while (ids[at] != EMPTY) at = (at + 1) & mask;
+            keys[at] = old_keys[i], ids[at] = old_ids[i];
+        }
+    }
+    for (uint32_t at = uint32_t((key * 0x9E3779B97F4A7C15ull) >> 32) & mask;; at = (at + 1) & mask) {
+        if (ids[at] == EMPTY) {
+            keys[at] = key;
+            ids[at] = count++;
+            return;
+        }
+        if (keys[at] == key) return;
+    }
+}
+
+uint32_t R3DSceneBuilder::CellTable::find(uint64_t key) const {
+    if (ids.empty()) return EMPTY;
+    for (uint32_t at = uint32_t((key * 0x9E3779B97F4A7C15ull) >> 32) & mask;; at = (at + 1) & mask) {
+        if (ids[at] == EMPTY) return EMPTY;
+        if (keys[at] == key) return ids[at];
+    }
 }
 
 void R3DSceneBuilder::KeyIndex::reset(size_t count) {

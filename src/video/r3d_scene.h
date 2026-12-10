@@ -142,14 +142,36 @@ public:
         vrom_words_ = size / 4;
         vrom_mask_ = vrom_words_ && !(vrom_words_ & (vrom_words_ - 1)) ? vrom_words_ - 1 : 0;
     }
-    void build(const R3DFrameState& state, R3DScene& out);
-    // The models drawn by the last build, per viewport in build order (R3DViewport::build_index)
-    const std::vector<std::vector<R3DInstance>>& instances() const { return viewport_instances_; }
+    void build(const R3DFrameState& state, R3DScene& out);   // build_front then build_back
+    // The build in two halves, so that two threads can work on two frames at
+    // once (a frame's back half beside the next frame's front half): the front
+    // reads the game's scene (nodes, world tracking, screen, texture pack), the
+    // back pairs it with the frame before (link_previous), smooths the cars
+    // and adds the dust. The front hands the back what it needs in a Part.
+    // Fronts in frame order, backs in the same order; one front and one back
+    // at most at a time (each half's own state is only its own)
+    struct Part {
+        std::vector<uint64_t> keys, back_keys;
+        std::vector<std::vector<R3DInstance>> instances;
+        float ms[4] = {};   // the front's stages
+        // the texture RAM as the front half had it: set_texture_pack runs on the
+        // front's thread while the back half reads it on the other
+        R3DTextureRam* texture_ram = nullptr;
+    };
+    void build_front(const R3DFrameState& state, R3DScene& out, Part& part);
+    void build_back(R3DScene& out, Part& part);
+    // The models drawn by the last build (its back half), per viewport in build order (R3DViewport::build_index)
+    const std::vector<std::vector<R3DInstance>>& instances() const { return link_instances_; }
     // Removes the black cinematic bars the game draws over the scene
     void set_remove_letterbox(bool remove) { remove_letterbox_ = remove; }
     // The last build's stages in ms (LW_FRAMELOG): the nodes and models, the
     // world tracking, the screen heuristics, the texture pack, the previous frame's pairing
     const float* stage_ms() const { return stage_ms_; }
+    // link_previous's parts (the stage "pair"), ms: copies, instances, vertices, glows, backs, back grid, kept;
+    // and its counts: copy groups, copy pairs weighed, vertices, back faces, glows
+    const float* link_ms() const { return link_ms_; }
+    const uint32_t* link_counts() const { return link_counts_; }
+    uint32_t glow_rings() const { return glow_rings_; }
     // The game's horizontal field of view was widened by this much for
     // full-width viewports (widescreen culling): taken back out of their projection
     void set_fov_widened(float f) { fov_widened_ = f; }
@@ -187,6 +209,8 @@ public:
 
 private:
     float stage_ms_[7] = {};   // nodes, track, screen, pack, pair, smooth, sync
+    float link_ms_[7] = {};
+    uint32_t link_counts_[5] = {};
     struct Mat {
         float m[16];   // column-major
     };
@@ -243,6 +267,10 @@ private:
     // ... and every back face's corner (R3DScene::backs), the same keys: a
     // polygon that turns towards the camera, or away, is still followed
     std::vector<uint64_t> back_keys_, backs_keys_;
+    // The back half's (build_back): the front's keys_, back_keys_ and viewport_instances_ of its frame
+    std::vector<uint64_t> link_keys_, link_back_keys_;
+    std::vector<std::vector<R3DInstance>> link_instances_;
+    Part own_part_;   // build's
     // Polygon key (corner bits clear) -> its first vertex: an open-addressing
     // table kept from frame to frame (from Lost World)
     struct KeyIndex {
@@ -255,6 +283,31 @@ private:
         uint32_t find(uint64_t key) const;       // EMPTY if absent
     };
     KeyIndex index_, prev_index_;                        // this frame's, the previous frame's
+    // link_previous' glow sprites: the 3-unit cells round them, numbered in
+    // the order first met (an open-addressing table kept from frame to frame),
+    // and the scenery's corners in each, cell after cell in vertex order
+    struct CellTable {
+        static constexpr uint32_t EMPTY = ~0u;
+        std::vector<uint64_t> keys;
+        std::vector<uint32_t> ids;   // EMPTY: free slot
+        uint32_t mask = 0, count = 0;
+        void reset(size_t n);            // empty, with room for `n` keys
+        void insert(uint64_t key);       // numbered 0, 1... as first inserted (grows past half full)
+        uint32_t find(uint64_t key) const;   // its number, EMPTY if absent
+    };
+    CellTable glow_cells_;
+    CellTable back_cells_;                      // link_previous: the 5 cm cells round the back corners left to place
+    std::vector<uint32_t> back_todo_, back_cand_;   // ... those corners, and the corners facing the camera in their cells
+    std::vector<std::pair<uint32_t, uint32_t>> glow_hits_;   // (cell, vertex)
+    std::vector<uint32_t> glow_start_, glow_fill_, glow_list_;
+    KeyIndex glow_seen_;                       // a corner's place -> the first corner there (the others never win)
+    CellTable glow_fine_;                      // the same corners by half-unit cells
+    std::vector<uint32_t> glow_fine_of_, glow_fine_start_, glow_fine_list_;
+    CellTable glow_mid_;                       // ... and by 1.5-unit cells
+    std::vector<uint32_t> glow_mid_start_, glow_mid_list_;
+    std::vector<const R3DVertex*> glow_nears_;   // each glow's nearest scenery corner, this frame
+    std::vector<uint64_t> glow_around_;          // ... and the 27 cells round it
+    uint32_t glow_rings_ = 0;          // glows searched in the middle grid too
     KeyIndex back_front_, back_near_;                    // link_previous: the world's corners facing the camera, by place and by 5 cm cell
     std::vector<uint64_t> prev_keys_;                    // the previous frame's vertex keys
     std::vector<std::array<float, 3>> prev_positions_;   // the previous frame's vertices
