@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[59] 11 December 2026
+- Wheels: new FFB MODE in OPTIONS > WHEEL. ENHANCED and ENHANCED PLUS (opt in) work the force out from the car: slides, surfaces, bumps, hits, slopes. Thanks to antonioneves69!
+
 [58] 9 December 2026
 - Legacy installers removed
 
