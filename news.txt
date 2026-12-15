@@ -11,6 +11,14 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[59] 11 December 2026
+- Wheels: new FFB MODE in OPTIONS > WHEEL. ENHANCED and ENHANCED PLUS (opt in) work the force out from the car: slides, surfaces, bumps, hits, slopes.
+- Snowy: the picture should no longer stutter near the hairpin with lots of snow on screen.
+- Both thanks to antonioneves69!
+
+[58] 9 December 2026
+- Legacy installers removed
+
 [57] 8 December 2026
 - Faster boot: the game keeps its compiled shaders, so launches after the first should start much quicker. A spinner shows while they are compiled.
 

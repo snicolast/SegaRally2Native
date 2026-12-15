@@ -99,3 +99,11 @@ const WheelLive& wheel_live();
 // Force feedback from the game's drive board: `force` -1..1 (the motor, 0 =
 // none; the sign as the board drives it), `shake` 0..1 (sudden changes)
 void wheel_set_force(float force, float shake);
+// ENHANCED: the damper's share, 0..1 (the front wheels' load: 0 in the air, the
+// wheel light as a feather); 1 otherwise
+void wheel_set_damper_load(float load);
+// FFB MODE ENHANCED (ffb_model.h): the force worked out from the car instead
+// of the drive board's, with its strengths. Read by the game thread
+struct FfbTuning;
+bool wheel_ffb_enhanced();
+FfbTuning wheel_ffb_tuning();

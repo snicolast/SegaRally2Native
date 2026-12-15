@@ -2,13 +2,13 @@
 rem Sets VSDIR to a Visual Studio (2022 or later, Build Tools or any edition) with the
 rem x64 C++ tools and its CMake, and WINSDK to a Windows SDK with the x64 headers and
 rem libraries. Returns 0 when both are there, 1 when there is no such Visual Studio
-rem and 2 when there is one (VSDIR set) but no Windows SDK. install.bat and build.bat
-rem call it.
+rem and 2 when there is one (VSDIR set) but no Windows SDK. build.bat calls
+rem it.
 rem vswhere first, with -all: without it, vswhere leaves out an instance that waits for
 rem a Windows restart (common right after installing Build Tools). Then the default
 rem folders, for a vswhere that is missing or does not list it.
 rem Only 2022 (version 17) or later: with Visual Studio 2019 the build stopped at the
-rem icon (issue #9), so install.bat installs Build Tools 2022 next to it instead.
+rem icon (issue #9).
 set "VSDIR="
 set "WINSDK="
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"

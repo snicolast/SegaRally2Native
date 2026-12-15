@@ -59,3 +59,20 @@ gen/*.cpp + src/ (memory, Real3D, SCSP, inputs, menus) ──CMake/MSVC──▶
 - `docs/real3d_spec.md` and `docs/sound_spec.md` were written for the Lost
   World port (Step 1.5). The Real3D and SCSP parts still apply; the memory map
   differences are in the table above.
+
+## Checking a change to the scene builder
+
+Each game frame's scene is prepared in two halves on two threads, one frame
+apart (`SR2_PREP_ONE=1`: one thread). With thousands of glows (snow thrown up
+on Snowy), each glow's nearest scenery is searched on up to four threads.
+The picture is the same either way; to check a change keeps it so:
+
+1. Record a drive once: `SR2_SCENE_RECORD=out/drive.scn` (races only, about
+   0.3 MB a frame), drive, then quit.
+2. Build it again offline, before and after the change:
+   `SR2_SCENE_BENCH=out/drive.scn SR2_SCENE_HASH=1 LW_FRAMELOG=out/bench.log`
+   prints the time of each stage (`SR2_SCENE_BENCH_ONE=1`: on one thread);
+   the game does not run.
+3. Identical H lines in the two frame logs mean identical scenes. The K
+   lines time the stage "pair" in parts (glows, back faces...) and count
+   the glows searched in the middle grid too (`rings`).
