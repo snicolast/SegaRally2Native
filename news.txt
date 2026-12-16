@@ -11,6 +11,11 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[60] 16 December 2026
+- New, experimental: PLAY > 2 PLAYERS, split-screen versus on one PC (the arcade's link race, half of the screen each). Player 1 on the keyboard or a pad, player 2 on a pad.
+- Wide screens: rival cars should no longer pop in at the sides, and OBJECT DISTANCE now also keeps their detailed models further away.
+- MENU MUSIC now follows the same MUSIC volume as the races.
+
 [59] 11 December 2026
 - Wheels: new FFB MODE in OPTIONS > WHEEL. ENHANCED and ENHANCED PLUS (opt in) work the force out from the car: slides, surfaces, bumps, hits, slopes.
 - Snowy: the picture should no longer stutter near the hairpin with lots of snow on screen.
