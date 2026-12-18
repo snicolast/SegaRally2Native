@@ -76,6 +76,8 @@ public:
     // see text_hd.h) and the fade offset applied to them
     void add_overlays(const std::vector<RgbaImage>& images);
     void set_overlay_brightness(float brightness) { overlay_brightness_ = brightness; }
+    // SPEED BLUR (not in the original): the sides of the 3D picture blurred towards the middle, 0 none .. 1 full
+    void set_speed_blur(float amount) { speed_blur_ = amount < 0 ? 0.0f : amount > 1 ? 1.0f : amount; }
     // Backdrop replacement pictures, and with every set_layers which one each
     // back layer pixel shows (TileGen::SKY_COORDS_W x SKY_COORDS_H BGRA texels)
     void add_sky_pictures(const std::vector<RgbaImage>& images);
@@ -242,6 +244,7 @@ private:
     // written to alpha_out_, which the composition uses, then kept in alpha_history_
     Image alpha_out_, alpha_history_;
     bool alpha_history_valid_ = false;
+    float speed_blur_ = 0;
     Image glow_, glow_ms_;      // bloom source written by the 3D pass (glow_ms_: MSAA, resolved into glow_)
     Image bloom_a_, bloom_b_, bloom_c_;   // bloom at a quarter of the size: reduced and blurred (wide in bloom_a_, tight in bloom_c_)
     float bloom_strength_ = 0;
