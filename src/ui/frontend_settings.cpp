@@ -77,6 +77,7 @@ void FrontendSettings::load(const char* path, const char* section) {
         else if (k == "dust") dust = v != "original" && v != "0";
         else if (k == "object_distance") object_distance = std::clamp((atoi(value) + 25) / 50 * 50, 100, 250);
         else if (k == "sharpen") sharpen = on;
+        else if (k == "speed_effect") speed_blur = on || atoi(value) > 0;   // (0..100: any strength is on)
         else if (k == "hd_hud" || k == "hd_text") hd_hud = on;
         else if (k == "hd_liveries") hd_liveries = on;
         else if (k == "difficulty") {
@@ -141,7 +142,7 @@ std::string FrontendSettings::text(bool section) const {
     static const char* const PROMPTS[3] = {"auto", "xbox", "playstation"};
     snprintf(buf, sizeof(buf), "button_prompts = %s\n", PROMPTS[std::clamp(button_prompts, 0, 2)]);
     out += buf;
-    snprintf(buf, sizeof(buf), "rt_reflections = %d\nglobal_illumination = %s\ndust = %s\ndifficulty = %s\nhd_liveries = %d\ntrigger_rumble = %d\nobject_distance = %d\n", reflections, gi ? "low" : "off", dust ? "enhanced" : "original", DIFFICULTY_KEYS[std::clamp(difficulty, 0, 4)], hd_liveries, trigger_rumble, object_distance);
+    snprintf(buf, sizeof(buf), "rt_reflections = %d\nglobal_illumination = %s\ndust = %s\ndifficulty = %s\nhd_liveries = %d\ntrigger_rumble = %d\nobject_distance = %d\nspeed_effect = %d\n", reflections, gi ? "low" : "off", dust ? "enhanced" : "original", DIFFICULTY_KEYS[std::clamp(difficulty, 0, 4)], hd_liveries, trigger_rumble, object_distance, speed_blur ? 100 : 0);
     out += buf;
     snprintf(buf, sizeof(buf), "stick_dead_zone = %d\nsteering_sensitivity = %d\ntrigger_dead_zone = %d\ntrigger_sensitivity = %d\n",
              stick_dead, steer_sens, trigger_dead, trigger_sens);
@@ -178,7 +179,7 @@ void FrontendSettings::arcade_base() {
     gi = 0;
     dust = false;
     object_distance = 100;                // the spectators appear 100 m ahead, as on the cabinet
-    sun = shadows = hdr = ao = haze = soft = sharpen = false;
+    sun = shadows = hdr = ao = haze = soft = sharpen = speed_blur = false;
     car_probes = car_shadows = false;     // the cars lit as the game lights them, shade or not
     bloom = 0;
     saturation = gamma = 100;

@@ -41,6 +41,7 @@ layout(push_constant) uniform Compose {
                       // z: gamma (1 = original, higher = brighter mid-tones)
     vec4 motion;      // x: interpolation of the back layers: the fraction of each row's scroll
                       // since the previous game frame (in sky_coords) to draw them back by;
+                      // y: SPEED BLUR's strength now (0 = none); z: the 3D view's width over its height;
                       // w: where the race HUD's bands split (R3DRenderer::compose_push)
 } pc;
 
@@ -50,6 +51,34 @@ const ivec2 SIZE_BACK = ivec2(496 + 2 * BACK_MARGIN, 384);
 // The foreground column repeated beside the 4:3 area (centre of the 4th from
 // each edge: the upscalers read two columns either side of it)
 const float SIDE_COLUMN = 3.5;
+
+// ---- SPEED BLUR (not in the original) ---------------------------------------
+
+// The rev counter's needle and hub are 3D, in the picture being blurred: 0 on
+// the dial (its place among the HUD's 2D pixels, moved with the corners), 1 away from it
+float off_the_dial(vec2 p) {
+    vec2 hud = vec2((p.x - pc.layer2d.x) / pc.layer2d.y * 496.0 + pc.hud.x, p.y * 384.0);
+    return smoothstep(46.0, 60.0, length(hud - vec2(62.0, 320.0)));
+}
+
+// A radial blur towards the middle of the picture, none at the middle (the
+// car), growing towards the sides as the speed rises (pc.motion.y)
+vec4 speed_blur(vec2 p, vec4 s) {
+    vec2 centre = vec2(0.5, 0.52);
+    float r = length((p - centre) * vec2(pc.motion.z, 1.0));
+    float k = smoothstep(0.3, 1.0, r) * pc.motion.y * off_the_dial(p);
+    if (k <= 0.01) return s;
+    vec2 step_ = (centre - p) * k * 0.07;
+    // (each pixel's taps start elsewhere: noise instead of ghost copies)
+    float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    vec4 sum = s;
+    for (int i = 0; i < 8; i++) {
+        vec2 q = clamp(p + step_ * ((float(i) + jitter) / 8.0), vec2(0.0), vec2(1.0));
+        if (off_the_dial(q) < 1.0) q = p;   // (the needle is not smeared out of it either)
+        sum += vec4(textureLod(scene3d, q, 0.0).rgb, textureLod(scene3d_alpha, q, 0.0).r);
+    }
+    return sum / 9.0;
+}
 
 // ---- xBR-lv2 ---------------------------------------------------------------
 
@@ -408,6 +437,8 @@ void main() {
             vec3 w = -amp * mix(0.125, 0.2, pc.sharpen.x);
             s.rgb = max((a + b + d + e) * w + s.rgb, 0.0) / (1.0 + 4.0 * w);
         }
+        // (the finished picture only, not the glow's and the other reduced passes)
+        if (pc.motion.y > 0.0 && pc.sky.y == 0.0 && pc.sky.w < 0.5) s = speed_blur(p, s);
         if (pc.hud.y > 0.5 && s.a > 0.0) {   // HDR lighting: exposure and tone curve (premultiplied)
             vec3 lit = s.rgb / max(s.a, 1e-4) * exposure();
             s.rgb = tone_curve(lit) * s.a;
