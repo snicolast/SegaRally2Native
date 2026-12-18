@@ -25,12 +25,12 @@
 
 class Frontend {
 public:
-    enum class Screen { None, Splash, Main, Options, Pause, Records, Debug, Play };
+    enum class Screen { None, Splash, Main, Options, Pause, Records, Debug, Play, Versus };
     enum class Action { None, StartArcade, Resume, Quit, ToggleFullscreen, SettingsChanged,
                         QuitToMenu, StartDebug, DisplayChanged, Restart,
                         WheelRow, WheelCancel, WheelChoose, WheelClear,
                         BindRow, BindKey, BindClear, CancelPlay,
-                        StartVersus, PhotoMode };   // StartVersus: PLAY > 2 PLAYERS (app.cpp: the game starts again as a versus)     // BindRow / BindClear: CONTROLS' key row bind_row; BindKey: bind_vk pressed while it listens   // WheelRow: WHEEL tab row wheel_row, with wheel_dir   // Restart: RESTART NOW   // DisplayChanged: MODE / RESOLUTION to the window
+                        StartVersus, PhotoMode };   // StartVersus: PLAY > VS (app.cpp: the game starts again as a versus)     // BindRow / BindClear: CONTROLS' key row bind_row; BindKey: bind_vk pressed while it listens   // WheelRow: WHEEL tab row wheel_row, with wheel_dir   // Restart: RESTART NOW   // DisplayChanged: MODE / RESOLUTION to the window
 
     bool init(const std::string& font_dir);
     void shutdown();
@@ -64,7 +64,8 @@ public:
     // the other way round): kept as they are, saved with these (app.cpp)
     FrontendSettings other;
     bool arcade = false;    // ARCADE ORIGINAL is running: no main menu, a pause of its own
-    bool versus = false;    // a 2 PLAYERS copy: always PC EDITION, so its settings have no EXPERIENCE section
+    int vs_players = 2;
+    bool versus = false;    // a VS copy: always PC EDITION, so its settings have no EXPERIENCE section
     int aa_at_launch = 0;   // anti-aliasing the renderer was started with
     int scale_at_launch = 100;   // RENDER SCALE the renderer was started with
     std::vector<std::pair<int, int>> resolutions;   // the monitor's (app.cpp, VkPresenter::display_modes)
@@ -159,7 +160,7 @@ public:
 private:
     enum Id {
         PLAY, OPTIONS, QUIT, BACK, RESUME, SETTINGS, QUIT_TO_MENU, TABS,
-        RECORDS, ARCADE, GHOST, VERSUS,   // ARCADE, GHOST, VERSUS: PLAY's page
+        RECORDS, ARCADE, GHOST, VERSUS, VS_ONE, VS_TWO, VS_THREE, VS_FOUR,   // ARCADE, GHOST, VERSUS: PLAY's page
         PHOTO, PAUSE_CREDIT, PAUSE_QUIT, PAUSE_RESTORE, PC_EDITION,   // ARCADE ORIGINAL's pause: FREE PLAY / COIN, QUIT GAME,
                                                                // RESTORE ORIGINAL, BACK TO PC EDITION
         REC_ROW,                  // a row of RECORDS (nothing to change)

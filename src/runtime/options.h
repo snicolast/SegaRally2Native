@@ -92,9 +92,10 @@ struct Options {
     // Linked cabinets (link_board.h), a copy of the program each: experimental
     std::string link;                // --link N/M: this is cabinet N (1 the MASTER) of M on the link
     std::string link_name = "sr2link";   // --link-name: the link's name, the same in every copy
-    // Versus on one PC (experimental): two linked copies of the program, a window each
-    bool versus = false;             // --versus: this copy is player 1 and starts player 2's (app.cpp)
-    int player = 0;                  // --player N: this copy is player N of a versus (1, 2); 0: not one
+    bool versus = false;   // host of a local VS race
+    int vs_players = 2;    // human seats, excluding the CPU in a solo race
+    int player = 0;        // local cabinet number, 0 outside VS
+    bool vs_bot() const { return player == 2 && vs_players == 1; }
     std::string window_rect;         // --window X,Y,W,H: a borderless window at that place of the desktop
 };
 

@@ -48,6 +48,7 @@ struct LinkShared {
     };
     Node node[MAX_NODES];
     // A versus on one PC (app.cpp): what its copies of the program tell each other besides the game's blocks
+    std::atomic<uint32_t> human_frames;    // VS CPU ends with the human's clock
     std::atomic<uint32_t> host_menu;        // player 1's copy has the menus: its pause is everybody's
     std::atomic<uint32_t> paused;           // the game stands still (player 1's pause): no cabinet is late meanwhile
     std::atomic<uint32_t> pause_requests;   // a player without the menus asked for the pause (a count)
@@ -112,6 +113,8 @@ public:
             if (!shared_->node[i].entered) return false;
         return true;
     }
+    void set_human_frames(uint32_t frames) { if (shared_) shared_->human_frames = frames; }
+    uint32_t human_frames() const { return shared_ ? shared_->human_frames.load() : 0; }
     void set_host_menu(bool on) { if (shared_) shared_->host_menu = on; }
     bool host_menu() const { return shared_ && shared_->host_menu; }
     void set_paused(bool on) { if (shared_ && bool(shared_->paused) != on) shared_->paused = on, notify(); }
@@ -149,7 +152,7 @@ private:
     LinkShared* shared_ = nullptr;
     int node_ = 0, nodes_ = 1;
     int timeout_ms_ = 10000;
-    State state_ = State::Start;
+    std::atomic<State> state_{State::Start};   // game thread writes, loading screen reads
     bool running_ = false, joined_ = false;
     uint16_t irq_ack_ = 0, status0_ = 0, status1_ = 0;
     uint8_t latch_ = 0;                      // byte 0 of the register being written

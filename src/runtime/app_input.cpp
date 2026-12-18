@@ -1,3 +1,4 @@
+#include "versus.h"
 // Keyboard, gamepads and steering wheels: the car's controls (moved from app.cpp)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -134,14 +135,13 @@ static bool has_focus(HWND hwnd) {
 }
 
 // The pad that drives that player's car in a versus: its slot, -1 none. The pads in the order of their
-// paths (the same in both copies of the program): two or more, the first is player 1's and the second
-// player 2's; one, player 2's, and player 1 has the keyboard
+// paths (the same in every copy of the program). See vs::pad.
 static int versus_pad_slot(int player) {
     int order[Gamepads::MAX], n = 0;
     for (int i = 0; i < Gamepads::MAX; i++)
         if (g_pads.pad(i).connected) order[n++] = i;
     std::stable_sort(order, order + n, [](int a, int b) { return g_pads.pad(a).path < g_pads.pad(b).path; });
-    const int place = player == 2 ? (n >= 2 ? 1 : 0) : (n >= 2 ? 0 : -1);
+    const int place = vs::pad(g_opt.vs_players, player, n);
     return place >= 0 && place < n ? order[place] : -1;
 }
 
@@ -152,15 +152,15 @@ static bool no_ffb_rumble() {   // debugging aid: SR2_NO_FFB_RUMBLE, no rumble f
 
 // A versus on one PC: player 1's copy alone drives every pad's motors (it is the one in front, which
 // Windows lets drive them, and so no two programs ever send a pad orders: SDL skips an order equal to
-// its own last one, so another program's motors could stay on). Player 2's copy leaves its car's
-// rumble in the link (poll_gamepads) and this sends it to player 2's pad. In the pause: all off
+// its own last one, so another program's motors could stay on). Each guest leaves its car's
+// rumble in the link (poll_gamepads) and the host sends it to the right pad. In the pause: all off
 static void versus_rumble() {
     if (g_opt.player != 1) return;
     static bool was_paused = false;
     static double said = 0;
     const bool paused = g_menu_open || g_link.paused();
-    float theirs[4];
-    g_link.take_rumble(1, theirs);   // (taken in the pause too: nothing old comes after it)
+    float motors[4][4]{};
+    for (int p = 2; p <= g_opt.vs_players; ++p) g_link.take_rumble(p - 1, motors[p - 1]);   // (taken in the pause too: nothing old comes after it)
     if (paused) {
         g_pad_motor[0] = g_pad_motor[1] = 0.0f;
         g_trigger_rumble[0] = g_trigger_rumble[1] = 0.0f;
@@ -175,8 +175,10 @@ static void versus_rumble() {
             if (!was_paused) printf("[versus] the pause: every pad's motors off\n");
         }
     } else if (!no_ffb_rumble()) {
-        const int other = versus_pad_slot(2);
-        if (other >= 0) {
+        for (int p = 2; p <= g_opt.vs_players; ++p) {
+            const int other = versus_pad_slot(p);
+            if (other < 0) continue;
+            const float* theirs = motors[p - 1];
             if (theirs[0] > 0.08f || theirs[1] > 0.08f) g_pads.rumble(other, theirs[0], theirs[1], 60);
             if (theirs[2] > 0.05f || theirs[3] > 0.05f) g_pads.rumble_triggers(other, theirs[2], theirs[3], 60);
         }
@@ -195,7 +197,7 @@ void poll_keyboard(HWND hwnd) {
         return;
     }
     auto down = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
-    if (g_opt.player >= 2) {   // a versus' second player: no keyboard, the pad adds its own after this
+    if (g_opt.player >= 2) {   // a VS guest: no keyboard, the pad adds its own after this
         in.test = in.service = false;
         in.coin[0] = in.coin[1] = in.start[0] = in.start[1] = false;
         poll_car_keys(in, [](int) { return false; });
@@ -297,8 +299,8 @@ bool poll_gamepads(HWND hwnd) {
         if (versus_slot != said) {
             said = versus_slot;
             if (versus_slot >= 0) printf("[versus] player %d drives with pad %d (%s)\n", g_opt.player, versus_slot + 1, g_pads.pad(versus_slot).name.c_str());
-            else printf(g_opt.player == 1 ? "[versus] player 1 drives with the keyboard (no pad for it)\n"
-                                          : "[versus] player 2 has no pad: connect one\n");
+            else if (g_opt.player == 1) printf("[versus] player 1 drives with the keyboard (no pad for it)\n");
+            else printf("[versus] player %d has no pad: connect one\n", g_opt.player);
         }
     }
     for (int i = 0; i < Gamepads::MAX; i++) {
@@ -326,7 +328,7 @@ bool poll_gamepads(HWND hwnd) {
                 // and the triggers' own
                 float tl = g_trigger_rumble[0].exchange(0.0f), tr = g_trigger_rumble[1].exchange(0.0f);
                 tl *= g_trigger_share, tr *= g_trigger_share;
-                if (g_opt.player == 2) {   // a versus' second player: player 1's copy sends it (versus_rumble)
+                if (g_opt.player > 1) {   // a VS guest: player 1's copy sends it (versus_rumble)
                     const float v[4] = {lo, hi, tl, tr};
                     g_link.add_rumble(v);
                 } else {

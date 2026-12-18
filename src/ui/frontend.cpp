@@ -200,6 +200,8 @@ constexpr int DEBUG_CAR_COUNT = int(sizeof(DEBUG_CARS) / sizeof(DEBUG_CARS[0]));
 
 std::vector<Frontend::Item> Frontend::items() const {
     auto on_off = [](bool v) { return std::wstring(v ? L"ON" : L"OFF"); };
+    const bool light = versus && vs_players >= 3;
+    constexpr auto limited = L"Fixed for three or four players to keep all views running smoothly";
     static const wchar_t* const AA[8] = {L"MSAA 4X", L"DLAA", L"OFF", L"DLSS QUALITY", L"DLSS BALANCED",
                                          L"DLSS PERFORMANCE", L"DLSS ULTRA PERFORMANCE", L"FXAA"};
     static const wchar_t* const BLOOM_LEVELS[4] = {L"OFF", L"LOW", L"MEDIUM", L"HIGH"};
@@ -224,9 +226,15 @@ std::vector<Frontend::Item> Frontend::items() const {
     }
     case Screen::Play:
         return {{ARCADE, L"ARCADE CLASSIC", L"", L"The original arcade game"},
-                {VERSUS, L"2 PLAYERS", L"EXPERIMENTAL", L"Split screen on this PC: the arcade's link play, a half of the screen each"},
+                {VERSUS, L"VS", L"EXPERIMENTAL", L"Race a CPU rival or play split screen with up to four local players"},
                 {GHOST, L"GHOST RACE", L"COMING SOON", L"Race against your own best lap (coming soon)", false},
                 {BACK, L"BACK", L"", L"Return to the main menu"}};
+    case Screen::Versus:
+        return {{VS_ONE, L"1 PLAYER", L"VS CPU", L"Race one CPU rival from the same starting grid"},
+                {VS_TWO, L"2 PLAYERS", L"", L"Top and bottom. Two pads or keyboard and one pad"},
+                {VS_THREE, L"3 PLAYERS", L"", L"P1 above P2 and P3. Three pads or keyboard and two pads. Reduced graphics"},
+                {VS_FOUR, L"4 PLAYERS", L"", L"Four equal views. Four pads or keyboard and three pads. Reduced graphics"},
+                {BACK, L"BACK", L"", L"Return to Play"}};
     case Screen::Debug: {
         const wchar_t* lr = pad_prompts ? L"LEFT / RIGHT" : L"LEFT / RIGHT or ENTER";
         return {{DEBUG_COURSE, L"COURSE", DEBUG_COURSES[debug_course_].name, std::wstring(lr) + L" changes the course of the practice race"},
@@ -358,12 +366,12 @@ std::vector<Frontend::Item> Frontend::items() const {
                  L"Louder rear speakers, as the cabinet's seat speakers"},
                 {OPT_SAMPLES, L"SAMPLE QUALITY", settings.cubic_samples ? L"SMOOTH" : L"ORIGINAL",
                  L"Smooth interpolation of the instrument and voice samples, or the original chip's"},
-                {OPT_AA, L"ANTI-ALIASING", AA[std::clamp(settings.aa, 0, 7)], aa_hint},
+                {OPT_AA, L"ANTI-ALIASING", AA[std::clamp(settings.aa, 0, 7)], light ? limited : aa_hint, !light},
                 {OPT_HAZE, L"DISTANCE HAZE", on_off(settings.haze),
                  L"Far scenery fades into the sky instead of appearing suddenly"},
                 {OPT_BLOOM, L"BLOOM", BLOOM_LEVELS[settings.bloom], L"Soft glow around the sun, lights and bright reflections"},
                 {OPT_AO, L"AMBIENT OCCLUSION", on_off(settings.ao),
-                 L"Soft shadows in corners, under the cars and on the ground around things"},
+                 light ? limited : L"Soft shadows in corners, under the cars and on the ground around things", !light},
                 {OPT_SUN, L"SUN", on_off(settings.sun), L"Stronger, warmer sunlight"},
                 {OPT_SHADOWS, L"SUN SHADOWS", on_off(settings.shadows),
                  L"Cars, trees and scenery cast shadows away from the sun"},
@@ -372,19 +380,19 @@ std::vector<Frontend::Item> Frontend::items() const {
                 {OPT_CAR_SHADOWS, L"CAR SHADOWS", on_off(settings.car_shadows),
                  L"The shadows of trees and scenery fall on the cars themselves (with SUN SHADOWS on)"},
                 {OPT_RT, L"RAY TRACING", !rt_available ? L"N/A" : RT_MODES[settings.ray_tracing],
-                 !rt_available ? L"Needs a graphics card with ray tracing (NVIDIA RTX 20, AMD RX 6000 or newer)"
+                 light ? limited : !rt_available ? L"Needs a graphics card with ray tracing (NVIDIA RTX 20, AMD RX 6000 or newer)"
                                : RT_HINTS[settings.ray_tracing],
-                 rt_available},
+                 !light && rt_available},
                 {OPT_HDR, L"HDR LIGHTING", on_off(settings.hdr),
                  L"Bright light keeps its detail instead of clipping to white; exposure adapts gently"},
                 {OPT_REFLECT, L"RT REFLECTIONS", !rt_available ? L"N/A" : on_off(settings.reflections),
-                 !rt_available ? L"Needs a graphics card with ray tracing (NVIDIA RTX 20, AMD RX 6000 or newer)"
+                 light ? limited : !rt_available ? L"Needs a graphics card with ray tracing (NVIDIA RTX 20, AMD RX 6000 or newer)"
                                : L"The scenery, the stands and the other cars mirrored on the cars' paint and glass (with ray tracing on)",
-                 rt_available},
+                 !light && rt_available},
                 {OPT_GI, L"GLOBAL ILLUMINATION", !rt_available ? L"N/A" : on_off(settings.gi != 0),
-                 !rt_available ? L"Needs a graphics card with ray tracing (NVIDIA RTX 20, AMD RX 6000 or newer)"
+                 light ? limited : !rt_available ? L"Needs a graphics card with ray tracing (NVIDIA RTX 20, AMD RX 6000 or newer)"
                                : GI_HINTS[settings.gi ? 1 : 0],
-                 rt_available},
+                 !light && rt_available},
                 {OPT_DUST, L"DUST", settings.dust ? L"ENHANCED" : L"ORIGINAL",
                  settings.dust ? L"Clouds of dust that billow and hang over the road, and stones thrown up by the wheels"
                                : L"The arcade's own flat fans of dust behind the wheels"},
@@ -552,6 +560,7 @@ void Frontend::select(int index) {
 static const int AA_ORDER[8] = {2, 7, 0, 1, 3, 4, 5, 6};
 
 void Frontend::activate(const Item& it, int dir) {
+    if (!it.enabled) return;
     dirty_ = true;
     switch (it.id) {
     case PLAY: slide_to(Screen::Play, 0); break;
@@ -580,7 +589,11 @@ void Frontend::activate(const Item& it, int dir) {
     case OPT_HUD_AREA: settings.hud_43 = !settings.hud_43; push(Action::SettingsChanged); break;
     case OPT_ARCADE_ASPECT: arcade_side().aspect = (arcade_side().aspect + dir + 5) % 5; push(Action::SettingsChanged); break;
     case GHOST: break;                               // coming soon
-    case VERSUS: push(Action::StartVersus); break;   // the game starts again as two linked copies (app.cpp)
+    case VERSUS: slide_to(Screen::Versus, 0); break;
+    case VS_ONE: case VS_TWO: case VS_THREE: case VS_FOUR:
+        vs_players = 1 + int(it.id) - int(VS_ONE);
+        push(Action::StartVersus);
+        break;
     case OPTIONS: options_from_pause_ = false; tab_ = versus ? int(EXPERIENCE_TAB) + 1 : 0; open(Screen::Options); selected_ = 1; break;
     case RECORDS: tab_ = 0; open(Screen::Records); selected_ = 1; break;
     case REC_ROW: break;   // a record: nothing to change
@@ -618,7 +631,7 @@ void Frontend::activate(const Item& it, int dir) {
     }
     case OPT_SCALE: {
         static const int STEPS[] = {50, 67, 75, 85, 100, 125, 150, 175, 200};
-        int n = int(std::size(STEPS)), i = 4;
+        int n = versus && vs_players >= 3 ? 5 : int(std::size(STEPS)), i = 4;
         for (int k = 0; k < n; k++)
             if (STEPS[k] <= settings.render_scale) i = k;
         settings.render_scale = STEPS[(i + dir + n) % n];
@@ -780,6 +793,7 @@ void Frontend::back() {
         break;
     case Screen::Records: open(Screen::Main); selected_ = index_of(RECORDS); break;
     case Screen::Debug: open(Screen::Main); selected_ = index_of(DEBUG); break;
+    case Screen::Versus: slide_to(Screen::Play, 1); break;
     case Screen::Play: slide_to(Screen::Main, 0); break;   // PLAY chosen
     case Screen::Pause: push(Action::Resume); break;
     case Screen::Main: selected_ = index_of(QUIT); dirty_ = true; break;
@@ -2136,7 +2150,7 @@ void Frontend::draw_side_menu(const std::vector<Item>& list) {
     int spacing = std::clamp((h - U(310) - y0) / std::max(1, n), U(44), U(76));   // room for the description under the chosen one
     int item_px = std::min(U(58), spacing * 72 / 100);
     int y = y0;
-    const bool on_main = screen_ == Screen::Main || screen_ == Screen::Play || screen_ == Screen::Pause;
+    const bool on_main = screen_ == Screen::Main || screen_ == Screen::Play || screen_ == Screen::Versus || screen_ == Screen::Pause;
     // ARCADE ORIGINAL's pause: its own entries (CREDIT, RESTORE ORIGINAL, BACK TO PC EDITION)
     // smaller, under a thin rule and the group's name
     auto minor = [&](int i) {
@@ -2207,7 +2221,7 @@ void Frontend::draw_side_menu(const std::vector<Item>& list) {
             int vw = text(ITEM, U(30), it.value, vx - U(22), vy - U(19), 2, {GOLD_TOP, GOLD_BOTTOM, EDGE, U(2)});
             triangle(vx - U(44) - vw, vy, U(18), -1, sel ? 0xFFE08A : 0xB0B8C8, 0.9f);
         } else if (!it.value.empty())   // e.g. COMING SOON
-            text(MONO, U(20), it.value, ix - tw - U(sel && on_main ? 40.0f : 28.0f), y + sp / 2 - U(12), 2, {0x7FB0D8, 0x6090B8});
+            text(MONO, U(20), it.value, ix - tw - U(sel && on_main ? (screen_ == Screen::Versus ? 54.0f : 40.0f) : 28.0f), y + sp / 2 - U(12), 2, {0x7FB0D8, 0x6090B8});
         hit_.push_back({band0, y, band1, y + sp});
         values_.push_back({-1, 0, 0});
         y += sp;

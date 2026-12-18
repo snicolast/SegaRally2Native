@@ -7,6 +7,9 @@
 #include <vector>
 
 #include "options.h"
+#include "versus.h"
+#include "vs_driver.h"
+#include "../src/ui/frontend_settings.h"
 
 static int g_failed = 0;
 #define CHECK(cond)                                                     \
@@ -28,7 +31,61 @@ static bool parse(Options& o, std::vector<const char*> args, int* code = nullptr
     return run;
 }
 
+static void local_vs() {
+    Options o;
+    CHECK(parse(o, {"--versus"}) && o.versus && o.vs_players == 2);
+    CHECK(parse(o, {"--vs-players", "1", "--player", "2"}) && o.vs_bot());
+    CHECK(parse(o, {"--vs-players", "4", "--player", "4"}) && !o.vs_bot());
+    CHECK(vs::cabinets(1) == 2 && vs::cabinets(3) == 3 && vs::cabinets(4) == 4);
+    CHECK(strcmp(vs::file(2), "save/versus.ini") == 0);
+    CHECK(strcmp(vs::file(1), vs::file(2)) && strcmp(vs::file(2), vs::file(3)));
+    for (int n = 1; n <= 4; ++n) {
+        FrontendSettings s;
+        s.render_scale = 150;
+        vs::limit(s, n);
+        if (n >= 3) CHECK(!s.ray_tracing && !s.reflections && !s.gi && !s.ao && s.aa == 7 && s.render_scale == 100);
+        else CHECK(s.ray_tracing && s.reflections && s.gi && s.ao && s.render_scale == 150);
+        // Odd dimensions must not leave a strip of desktop, or overlap by one pixel.
+        int covered[13][17]{};
+        for (int p = 1; p <= n; ++p) {
+            const auto r = vs::tile(n, p, 17, 13);
+            CHECK(r.left >= 0 && r.top >= 0 && r.right <= 17 && r.bottom <= 13);
+            CHECK(r.left < r.right && r.top < r.bottom);
+            for (int y = r.top; y < r.bottom; ++y)
+                for (int x = r.left; x < r.right; ++x) ++covered[y][x];
+            CHECK(vs::pad(n, p, n) == p - 1);
+            CHECK(vs::pad(n, p, n - 1) == p - 2);
+            CHECK(vs::pad(n, p, 0) == -1);
+        }
+        for (auto& row : covered) for (int pixel : row) CHECK(pixel == 1);
+    }
+    CHECK(vs::tile(3, 1, 1920, 1080).right == 1920);
+    CHECK(vs::tile(4, 4, 1920, 1080).left == 960 && vs::tile(4, 4, 1920, 1080).top == 540);
+    CHECK(vs::pad(1, 2, 2) == -1);
+    vs::Driver driver;
+    CHECK(!driver.load(3, {}, {}));
+    CHECK(driver.drive(0, {}, 0, 0).gas == 0);
+
+    // A synthetic straight in the same big-endian format as the course gates.
+    std::vector<uint8_t> fixed(0xE845C + 3 * 96 + 4), bank(12 + 256 * 44);
+    bank[2] = 1; // 256 gates
+    bank[7] = 12;
+    for (int i = 0; i < 256; ++i) {
+        float z = i * 5.f;
+        uint32_t bits;
+        std::memcpy(&bits, &z, sizeof bits);
+        for (int j = 0; j < 4; ++j)
+            bank[12 + i*44 + 4+j] = bank[12 + i*44 + 28+j] = uint8_t(bits >> (24 - j*8));
+    }
+    CHECK(driver.load(3, fixed, bank));
+    const auto straight = driver.drive(30, {0, 150}, 0, 15);
+    CHECK(straight.gas == 255 && straight.wheel == 128 && straight.brake == 0);
+    CHECK(driver.drive(30, {0, 150}, 0, 75).brake > 0);
+    CHECK(driver.drive(30, {4, 150}, 0, 15).wheel < 128);
+}
+
 int main() {
+    local_vs();
     {   // defaults
         Options o;
         CHECK(parse(o, {}));

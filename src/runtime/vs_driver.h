@@ -1,0 +1,109 @@
+// A local opponent drives the second linked cabinet through its wheel and pedals.
+// Read the progress gates from the same course descriptor as the player's race.
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+namespace vs {
+struct Point {
+    float x, z;
+    Point operator+(Point b) const { return {x+b.x, z+b.z}; }
+    Point operator-(Point b) const { return {x-b.x, z-b.z}; }
+    Point operator*(float k) const { return {x*k, z*k}; }
+    float dot(Point b) const { return x*b.x + z*b.z; }
+    float length() const { return std::sqrt(dot(*this)); }
+};
+
+struct Controls { int wheel = 128, gas = 0, brake = 0; };
+
+class Driver {
+    Point road[256]{};
+    float wheel = 0;
+    int course = -1;
+    static uint32_t word(const std::vector<uint8_t>& b, size_t i) {
+        return uint32_t(b[i]) << 24 | uint32_t(b[i+1]) << 16 | uint32_t(b[i+2]) << 8 | b[i+3];
+    }
+public:
+    bool load(int id, const std::vector<uint8_t>& fixed, const std::vector<uint8_t>& banks) {
+        if (id < 1 || id > 5) return false;
+        if (course == id) return true;
+        course = -1;
+        const size_t at = 0xE845C + 96 * id;
+        if (at + 4 > fixed.size()) return false;
+        const size_t bank = size_t(word(fixed, at - 4) & 15) * 0x800000;
+        const size_t head = bank + (word(fixed, at) & 0x7fffff);
+        if (head + 12 > banks.size() || word(banks, head) != 256) return false;
+        const size_t grid = bank + (word(banks, head + 4) & 0x7fffff);
+        if (grid + 44 * 256 > banks.size()) return false;
+        auto number = [&](size_t i) {
+            uint32_t bits = word(banks, i);
+            float f;
+            std::memcpy(&f, &bits, sizeof f);
+            return f;
+        };
+        for (int i = 0; i < 256; ++i) {
+            const size_t p = grid + i * 44;
+            road[i] = {(number(p) + number(p+24)) * .5f, (number(p+4) + number(p+28)) * .5f};
+            if (!(std::abs(road[i].x) < 8192 && std::abs(road[i].z) < 8192)) return false;
+        }
+        // On Riviera the four oversized search quadrilaterals by the harbour
+        // reach far outside the road. Follow the straight between their neighbours.
+        if (id == 4)
+            for (int i = 123; i < 130; ++i)
+                road[i] = road[122] + (road[130] - road[122]) * ((i - 122) / 8.f);
+        course = id;
+        wheel = 0;
+        return true;
+    }
+
+    Controls drive(int gate, Point car, float yaw, float speed) {
+        if (course < 0 || !std::isfinite(speed) || !std::isfinite(yaw)) return {};
+        // Project onto a nearby segment, so a hairpin never jumps to the return lane.
+        float best = 1e9f;
+        int next = 0;
+        Point origin{};
+        for (int k = -3; k <= 3; ++k) {
+            const Point p = road[(gate+k)&255], d = road[(gate+k+1)&255]-p;
+            const Point foot = p + d * std::clamp((car-p).dot(d) / std::max(.01f, d.dot(d)), 0.f, 1.f);
+            float error = (foot-car).length();
+            if (error < best) best = error, origin = foot, next = gate+k+1;
+        }
+        if (best > 150) return {};
+        auto ahead = [&](float metres) {
+            Point p = origin;
+            for (int i = 0; i < 32; ++i) {
+                Point d = road[(next+i)&255] - p;
+                float len = d.length();
+                if (len >= metres) return p + d * (metres / len);
+                metres -= len;
+                p = p + d;
+            }
+            return p;
+        };
+        // Look farther down the road as speed rises. Reduce speed in advance of
+        // tight corners, then open the throttle again as the bend straightens.
+        const float look = std::clamp(9.f + .38f * speed, 11.f, 34.f);
+        Point target = ahead(look) - car;
+        float angle = std::atan2(target.x, target.z) - yaw;
+        angle = std::atan2(std::sin(angle), std::cos(angle));
+        float desired = std::clamp(angle * 1.75f, -1.f, 1.f);
+        wheel += std::clamp(desired-wheel, -.08f, .08f);
+        float limit = 64.f;
+        const float grip = course == 5 ? 20.f : course == 4 ? 23.f : 28.f;
+        Point a = origin, b = ahead(16);
+        for (int i = 1; i <= 7; ++i) {
+            Point c = ahead(16.f * (i+1)), u = b-a, v = c-b;
+            float bend = std::abs(std::atan2(u.z*v.x-u.x*v.z, u.dot(v)));
+            float radius = 16.f / std::max(.02f, bend);
+            limit = std::min(limit, std::sqrt(radius * grip + 32.f * (i-1) * 16.f));
+            a = b;
+            b = c;
+        }
+        if (std::abs(angle) > 1.1f || best > 11.f) limit = std::min(limit, 25.f);
+        return {128 + int(120 * wheel), speed < limit ? 255 : 0, speed > limit + 3.f ? 195 : 0};
+    }
+};
+} // namespace vs

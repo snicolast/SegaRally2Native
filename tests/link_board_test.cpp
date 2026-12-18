@@ -130,6 +130,19 @@ static void run(int nodes, int frames, int stopper) {
     else CHECK(broken == 0);
 }
 
+// The hidden CPU cabinet sees the human timeout and its reset on a rematch.
+static void duel() {
+    auto shared = std::make_unique<LinkShared>();
+    auto host = std::make_unique<LinkBoard>(), cpu = std::make_unique<LinkBoard>();
+    host->attach(shared.get(), 0, 2);
+    cpu->attach(shared.get(), 1, 2);
+    CHECK(!cpu->human_frames());
+    host->set_human_frames(1200);
+    CHECK(cpu->human_frames() == 1200);
+    host->set_human_frames(0);
+    CHECK(!cpu->human_frames());
+}
+
 // The co-drivers of a versus on one PC (claim_call): the same call twice within
 // SAME_CALL_MS is said once; another call while the other copy's is said goes quieter
 static void calls() {
@@ -158,6 +171,7 @@ static void calls() {
 }
 
 int main() {
+    duel();
     calls();
     run(2, 400, -1);
     run(3, 300, -1);

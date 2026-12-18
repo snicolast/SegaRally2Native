@@ -37,6 +37,7 @@
 #include "gamepad.h"
 #include "inputs.h"
 #include "link_board.h"
+#include "versus.h"
 #include "options.h"
 #include "photo_mode.h"
 #include "ppc_rt.h"
@@ -67,7 +68,7 @@
 Options g_opt;   // command line and menu settings (options.h)
 int g_max_fps = 0;             // MAX FPS: 0 the monitor's refresh rate, -1 unlimited
 bool g_restart = false;        // RESTART NOW: the game starts again once this one has closed
-static bool g_restart_versus = false;   // ...as a versus (PLAY > 2 PLAYERS; SR2_VERSUS=1 tells the new copy), else with its menu
+static int g_restart_versus = 0;   // ...as a versus (PLAY > VS; SR2_VERSUS=1 tells the new copy), else with its menu
 double g_window_resized_at = -1;   // when the window's inside last changed size (the pointer's hover waits)
 bool g_background_fps = true;   // BACKGROUND FPS: 30 a second at most without the focus
 
@@ -210,28 +211,23 @@ static std::vector<std::pair<std::string, std::string>> settings_lines(const Fro
     return lines;
 }
 
-// 2 PLAYERS keeps its own settings, save/versus.ini (the same keys as save/settings.ini's first
-// section), so what the players change there never lands in the normal game's. Before that file
-// has a key, its value is the normal game's (PC EDITION's), but for the two a versus starts
-// without: RT REFLECTIONS and GLOBAL ILLUMINATION off. Two games are drawn at once by one
-// graphics card, and measured on two 2560x720 halves those two are what it can best do without
-// (the anti-aliasing stays: FXAA came out dearer than DLAA, which brings the dynamic resolution).
-// Nothing is fixed: the pause's SETTINGS change any of it, for both players
-static const char* const VERSUS_SETTINGS = "save/versus.ini";
+// The original two-player profile stays independent of the CPU and lighter 3/4-player modes.
+static const char* versus_file() { return vs::file(g_opt.vs_players); }
 static FrontendSettings versus_settings() {
     FrontendSettings s;
     s.load("save/settings.ini");
     s.reflections = false;
     s.gi = 0;
     s.music = 5;   // (the music as on the cabinet: under two copies' engines a low one is lost)
-    s.load(VERSUS_SETTINGS);
+    s.load(versus_file());
+    vs::limit(s, g_opt.vs_players);
     s.experience = 0;   // (always PC EDITION)
     return s;
 }
 
 static void save_settings(const FrontendSettings& s) {
     if (g_opt.player) {   // a versus: its own file, whole
-        if (FILE* fp = fopen(VERSUS_SETTINGS, "w")) {
+        if (FILE* fp = fopen(versus_file(), "w")) {
             fputs(s.text(false).c_str(), fp);
             fclose(fp);
         }
@@ -384,7 +380,7 @@ static void apply_picture_options(R3DRenderer& renderer, const Options& o) {
 }
 
 // ---- The curtain over a restart ----
-// Into or out of a versus (PLAY > 2 PLAYERS, QUIT TO MAIN MENU from its pause), or any
+// Into or out of a versus (PLAY > VS, QUIT TO MAIN MENU from its pause), or any
 // restart in full screen: the old copy covers the screen with the menus' LOADING look
 // (the logo at the top, a bar of how far the new copy has got) while it closes and the
 // new one starts and gets ready (a versus: both players in at the linked game's selects),
@@ -505,12 +501,18 @@ static void curtain_ready() {
 }
 
 // ---- A versus on one PC (experimental) ----
-// Two copies of the program, linked as two cabinets (link_board.h): --versus
-// makes this one player 1 and starts player 2's, each with a borderless
-// window, one above the other. No menus there; the picture and the sound are
-// those of save/settings.ini, read only. The keyboard is player 1's and the
-// pads are shared out (app_input.cpp)
-static HANDLE g_versus_child = nullptr;   // player 2's copy of the program
+// One process per cabinet. The CPU cabinet has no window or sound device.
+static HANDLE g_versus_children[LinkShared::MAX_NODES - 1]{};
+static bool versus_child_exited() {
+    for (HANDLE child : g_versus_children)
+        if (child && WaitForSingleObject(child, 0) == WAIT_OBJECT_0) return true;
+    return false;
+}
+
+static RECT versus_rect(RECT m, int player) {
+    auto t = vs::tile(g_opt.vs_players, player, m.right - m.left, m.bottom - m.top);
+    return {m.left + t.left, m.top + t.top, m.left + t.right, m.top + t.bottom};
+}
 
 static bool has_arg(int argc, char** argv, const char* name) {
     for (int i = 1; i < argc; i++)
@@ -518,10 +520,8 @@ static bool has_arg(int argc, char** argv, const char* name) {
     return false;
 }
 
-// Player 2's copy: this program again with the same options, on the same
-// link, its window at `window` (nullptr: as this one, with none). It ends
-// with this copy, however this one ends (a job closed with the process)
-static bool start_versus_child(int argc, char** argv, const RECT* window) {
+// Children belong to the host's lifetime, including an unexpected host exit.
+static bool start_versus_child(int argc, char** argv, int player, const RECT* window) {
     char exe[MAX_PATH];
     GetModuleFileNameA(nullptr, exe, sizeof exe);
     std::string cmd = "\"" + std::string(exe) + "\"";
@@ -534,7 +534,11 @@ static bool start_versus_child(int argc, char** argv, const RECT* window) {
         std::string a = argv[i];
         cmd += a.empty() || a.find_first_of(" \t") != std::string::npos ? " \"" + a + "\"" : " " + a;
     }
-    cmd += " --player 2 --link 2/2 --link-name " + g_opt.link_name;
+    const auto seat = std::to_string(player);
+    cmd += " --player " + seat + " --link " + seat + "/" + std::to_string(vs::cabinets(g_opt.vs_players))
+           + " --link-name " + g_opt.link_name;
+    if (!has_arg(argc, argv, "--vs-players")) cmd += " --vs-players " + std::to_string(g_opt.vs_players);
+    if (g_opt.vs_players == 1 && !g_opt.headless) cmd += " --headless";
     if (window) {
         char at[80];
         snprintf(at, sizeof at, " --window %ld,%ld,%ld,%ld", window->left, window->top, window->right - window->left,
@@ -544,7 +548,10 @@ static bool start_versus_child(int argc, char** argv, const RECT* window) {
     HANDLE job = CreateJobObjectA(nullptr, nullptr);   // (kept open until this process ends)
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    if (job) SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof limits);
+    if (!job || !SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof limits)) {
+        if (job) CloseHandle(job);
+        return false;
+    }
     STARTUPINFOA si{};
     si.cb = sizeof si;
     // Its log goes where this one's goes (a file a test redirected the output to)
@@ -559,14 +566,29 @@ static bool start_versus_child(int argc, char** argv, const RECT* window) {
     }
     PROCESS_INFORMATION pi{};
     if (!CreateProcessA(exe, cmd.data(), nullptr, nullptr, TRUE, CREATE_SUSPENDED, nullptr, nullptr, &si, &pi)) {
-        fprintf(stderr, "[versus] player 2's copy of the game could not be started (error %lu)\n", GetLastError());
+        fprintf(stderr, "[versus] player %d could not be started (error %lu)\n", player, GetLastError());
+        CloseHandle(job);
         return false;
     }
-    if (job) AssignProcessToJobObject(job, pi.hProcess);
-    ResumeThread(pi.hThread);
+    if (!AssignProcessToJobObject(job, pi.hProcess) || ResumeThread(pi.hThread) == DWORD(-1)) {
+        fprintf(stderr, "[versus] could not start cabinet %d (error %lu)\n", player, GetLastError());
+        TerminateProcess(pi.hProcess, 1);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        CloseHandle(job);
+        return false;
+    }
     CloseHandle(pi.hThread);
-    g_versus_child = pi.hProcess;
-    printf("[versus] player 2: %s\n", cmd.c_str());
+    g_versus_children[player - 2] = pi.hProcess;
+    printf("[versus] player %d: %s\n", player, cmd.c_str());
+    return true;
+}
+
+static bool start_versus_children(int argc, char** argv, const RECT* monitor) {
+    for (int p = 2; p <= vs::cabinets(g_opt.vs_players); ++p) {
+        RECT r = monitor ? versus_rect(*monitor, p) : RECT{};
+        if (!start_versus_child(argc, argv, p, monitor && g_opt.vs_players > 1 ? &r : nullptr)) return false;
+    }
     return true;
 }
 
@@ -725,6 +747,14 @@ int main(int argc, char** argv) {
     // The menus (and the settings they save) are left out of test runs, so
     // those always start from the same defaults
     g_opt.menu = !options_disable_menu(argc, argv);
+    // Choose the settings file before applying the remaining command-line overrides.
+    if (getenv("SR2_VERSUS") && getenv("SR2_VS_PLAYERS")) g_opt.vs_players = atoi(getenv("SR2_VS_PLAYERS"));
+    for (int i = 1; i + 1 < argc; ++i)
+        if (!strcmp(argv[i], "--vs-players")) g_opt.vs_players = atoi(argv[i + 1]);
+    if (g_opt.vs_players < 1 || g_opt.vs_players > 4) {
+        fprintf(stderr, "[versus] expected 1 to 4 players\n");
+        return 2;
+    }
     FrontendSettings ini, other_ini;   // the experience to run, the other one (EXPERIENCE)
     bool aa_auto = false;   // the first run: the anti-aliasing chosen for the GPU and the screen (nvidia_card above)
     if (g_opt.menu) {   // save/settings.ini, written by the options menu; command-line options win
@@ -732,7 +762,7 @@ int main(int argc, char** argv) {
         // ARCADE ORIGINAL's own settings: its section, over the arcade's defaults
         FrontendSettings arcade_ini = ini.arcade_defaults();
         arcade_ini.load("save/settings.ini", "arcade");
-        if (getenv("SR2_VERSUS")) {   // PLAY > 2 PLAYERS started this copy (below): the versus' own settings
+        if (getenv("SR2_VERSUS")) {   // PLAY > VS started this copy (below): the versus' own settings
             ini = versus_settings();
             other_ini = arcade_ini;
         } else if (ini.experience == 1) {
@@ -766,7 +796,7 @@ int main(int argc, char** argv) {
     }
     int exit_code = 0;
     if (!parse_options(g_opt, argc, argv, nullptr, exit_code)) return exit_code;
-    // PLAY > 2 PLAYERS started this copy (the menu's own restart, with SR2_VERSUS=1): player 1,
+    // PLAY > VS started this copy (the menu's own restart, with SR2_VERSUS=1): player 1,
     // with the menus (the pause is both players'; QUIT TO MAIN MENU starts the game again without it)
     if (g_opt.menu && getenv("SR2_VERSUS") && !g_opt.player && g_opt.link.empty()) {
         g_opt.versus = true;
@@ -778,16 +808,28 @@ int main(int argc, char** argv) {
             return 2;
         }
         g_opt.player = 1;
-        g_opt.link = "1/2";
+        g_opt.link = "1/" + std::to_string(vs::cabinets(g_opt.vs_players));
         g_opt.link_name = "sr2versus" + std::to_string(GetCurrentProcessId());
     }
-    if (g_opt.player < 0 || g_opt.player > 2 || (g_opt.player && g_opt.link.empty())) {
-        fprintf(stderr, "--player wants 1 or 2, with --link (or --versus, which does it all)\n");
+    if (g_opt.player < 0 || g_opt.player > vs::cabinets(g_opt.vs_players) || (g_opt.player && g_opt.link.empty())) {
+        fprintf(stderr, "--player must be a valid cabinet number, with --link (or --versus, which does it all)\n");
         return 2;
     }
-    if (g_opt.player == 2) g_opt.telemetry = false;   // (player 1's car is the one on the telemetry)
+    if (g_opt.player) {
+        g_opt.sync_monitor = false;
+        if (!has_arg(argc, argv, "--no-interp")) g_opt.interp = ini.smooth;
+    }
+    if (g_opt.player && g_opt.vs_players >= 3) {
+        g_opt.supersample = std::min(g_opt.supersample, 1.f);
+        g_opt.gi = g_opt.ray_tracing = g_opt.dlss = 0;
+        g_opt.reflections = g_opt.dlaa = false;
+        g_opt.ao = 0;
+        g_opt.msaa = 1;
+        g_opt.fxaa = true;
+    }
+    if (g_opt.player > 1) g_opt.telemetry = false;   // (player 1's car is the one on the telemetry)
     if (g_opt.player)
-        printf("[versus] player %d's settings (%s): ray tracing %d, reflections %s, GI %s\n", g_opt.player, VERSUS_SETTINGS,
+        printf("[versus] player %d's settings (%s): ray tracing %d, reflections %s, GI %s\n", g_opt.player, versus_file(),
                g_opt.ray_tracing, g_opt.reflections ? "on" : "off", g_opt.gi ? "on" : "off");
     for (int i = 1; i < argc; i++)   // chosen on the command line instead
         if (strcmp(argv[i], "--aa") == 0 || strcmp(argv[i], "--msaa") == 0) aa_auto = false;
@@ -801,13 +843,14 @@ int main(int argc, char** argv) {
             fprintf(stderr, "--link wants N/M: cabinet N (1 the MASTER) of M (2 to %d)\n", LinkShared::MAX_NODES);
             return 2;
         }
+        if (g_opt.player && (g_opt.player != node || nodes != vs::cabinets(g_opt.vs_players))) return 2;
         if (!g_link.open(g_opt.link_name, node - 1, nodes)) return 2;
         if (g_opt.versus) {   // (before player 2's copy starts: it reads them)
             g_link.set_paused(false);
             g_link.set_host_menu(g_opt.menu);
         }
         // A versus from the menu: each copy runs by itself, unseen, to the linked game's selects (runtime.cpp)
-        if (g_opt.player && g_link.host_menu()) {
+        if (g_opt.player && (g_link.host_menu() || g_opt.vs_players == 1)) {
             g_versus_auto = true;
             g_versus_entry = 1;
         }
@@ -837,7 +880,7 @@ int main(int argc, char** argv) {
             p++;
         }
     }
-    if (g_opt.headless && g_frame_limit == INT32_MAX) {
+    if (g_opt.headless && !g_opt.vs_bot() && g_frame_limit == INT32_MAX) {
         g_frame_limit = 600;
     }
     g_collect_stats = g_frame_limit != INT32_MAX;   // report() prints them when the run ends
@@ -854,11 +897,11 @@ int main(int argc, char** argv) {
         g_menu_music_path = menu_wav;
         if (g_opt.menu && !g_opt.headless && GetFileAttributesA(menu_wav) == INVALID_FILE_ATTRIBUTES)
             CreateDirectoryA("data", nullptr), Dsb2::extract_track(dsb_program, dsb_mpeg, kMenuTrack, kMenuChannel, menu_wav);
-        if (!getenv("LW_NOSOUND")) {
+        if (!g_opt.vs_bot() && !getenv("LW_NOSOUND")) {
             g_sound.init(std::move(program), std::move(samples), g_opt.headless ? nullptr : &g_audio);
             // The music board (DSB2): its own 68000 and the MPEG streams
             // (a versus: the music once, from player 1's copy)
-            if (!getenv("SR2_NOMUSIC") && g_opt.player != 2 && g_sound.init_dsb(std::move(dsb_program), std::move(dsb_mpeg)))
+            if (!getenv("SR2_NOMUSIC") && g_opt.player <= 1 && g_sound.init_dsb(std::move(dsb_program), std::move(dsb_mpeg)))
                 printf("[sound] music board ready\n");
             else
                 printf("[sound] no music board (dsb_program / dsb_mpeg missing)\n");
@@ -885,7 +928,7 @@ int main(int argc, char** argv) {
     // The game code uses the original CPU's stack as memory and nests
     // many calls: run it on a thread with 512 MB of native stack.
     if (g_opt.headless) {
-        if (g_opt.versus && !start_versus_child(argc, argv, nullptr)) return 1;
+        if (g_opt.versus && !start_versus_children(argc, argv, nullptr)) return 1;
         HANDLE t = CreateThread(nullptr, 512u << 20, game_thread, nullptr, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
         WaitForSingleObject(t, INFINITE);
         g_link.close();
@@ -901,7 +944,7 @@ int main(int argc, char** argv) {
     if (const char* e = getenv("SR2_WINDOW")) sscanf(e, "%dx%d", &win_w, &win_h);
     // The saved MODE and RESOLUTION already: the window opens black and as it
     // stays, not a window that goes full screen once the menu is ready
-    // (a versus: its own half of the screen, set below, never the saved mode)
+    // (a versus: its own part of the screen, set below, never the saved mode)
     const bool use_mode = g_opt.menu && !g_opt.player;
     const int launch_mode = use_mode ? ini.display_mode : 0, launch_w = use_mode ? ini.res_w : 0,
               launch_h = use_mode ? ini.res_h : 0;
@@ -920,14 +963,13 @@ int main(int argc, char** argv) {
     curtain_stage(STAGE_WINDOW);
     g_link.set_window(uint64_t(reinterpret_cast<uintptr_t>(presenter.hwnd())));
     RECT versus_area{};   // a versus from the menu: the whole of the screen its two windows share (the pause covers it)
-    if (g_opt.versus) {   // the monitor's upper half for this copy, the lower one for player 2's
+    if (g_opt.versus) {
         RECT m = presenter.monitor_rect();
-        if (getenv("SR2_WINDOW_POS")) OffsetRect(&m, -30000 - m.left, 0);   // (a test's: both out of sight)
+        if (getenv("SR2_WINDOW_POS")) OffsetRect(&m, -30000 - m.left, 0);
         versus_area = m;
-        const int half = (m.bottom - m.top) / 2;
-        RECT lower{m.left, m.top + half, m.right, m.bottom};
-        presenter.set_rect(m.left, m.top, m.right - m.left, half);
-        if (!start_versus_child(argc, argv, &lower)) return 1;
+        const RECT r = versus_rect(m, 1);
+        presenter.set_rect(r.left, r.top, r.right - r.left, r.bottom - r.top);
+        if (!start_versus_children(argc, argv, &m)) return 1;
         curtain_stage(STAGE_PLAYER2);
     } else if (!g_opt.window_rect.empty()) {   // --window X,Y,W,H
         int x = 0, y = 0, w = 0, h = 0;
@@ -1229,12 +1271,13 @@ int main(int argc, char** argv) {
         settings_from_options(s, g_opt);   // ...with the command-line options over it
         g_settings_file = ini;
         g_settings_launch = s;
-        if (g_opt.player && !has_arg(argc, argv, "--aspect")) {   // a versus: as wide as its half of the screen (not a setting: not saved)
+        if (g_opt.player && !has_arg(argc, argv, "--aspect")) {   // a versus: as wide as its viewport (not a setting: not saved)
             g_opt.max_aspect = 32.0f / 9.0f;
             renderer.set_max_aspect(g_opt.max_aspect);
         }
         frontend.other = other_ini;
         frontend.arcade = g_arcade_running = g_opt.arcade;
+        frontend.vs_players = g_opt.vs_players;
         frontend.versus = g_opt.player != 0;   // (its settings: no EXPERIENCE section, always PC EDITION)
         g_other_settings = &frontend.other;
         frontend.aa_at_launch = s.aa;
@@ -1827,25 +1870,25 @@ int main(int argc, char** argv) {
         double window_from = qpc_seconds();
         if (!presenter.pump()) break;
         // A versus: over once the other player's copy is gone (its window closed, the link broken)
-        if (g_opt.player && (g_link.broken() || (g_versus_child && WaitForSingleObject(g_versus_child, 0) == WAIT_OBJECT_0))) {
+        if (g_opt.player && (g_link.broken() || versus_child_exited())) {
             printf("[versus] the other player's copy of the game is gone: closing\n");
-            if (g_opt.menu) g_restart = true, g_restart_versus = false;   // (from the menu: back to it)
+            if (g_opt.menu) g_restart = true, g_restart_versus = 0;   // (from the menu: back to it)
             break;
         }
-        if (g_opt.player == 2) {   // the keyboard is player 1's: its window in front again when this one gets the focus
+        if (g_opt.player > 1) {   // the keyboard is player 1's: its window in front again when this one gets the focus
             HWND host = reinterpret_cast<HWND>(uintptr_t(g_link.window_of(0)));
             if (host && GetForegroundWindow() == presenter.hwnd()) SetForegroundWindow(host);
         }
         if (g_opt.player == 1 && g_opt.menu) {
-            // The pause is both players': the other copy waits for this one's frames, and is not late meanwhile
+            // The pause is shared: the other cabinets wait for this one's frames, and is not late meanwhile
             g_link.set_paused(g_hold);
-            // The menus over the whole screen (both halves), the game back in its own half
+            // Pause covers the monitor. Resume restores the exact P1 rectangle.
             static bool menu_full = false;
             const bool want = frontend.active();
             if (want != menu_full && versus_area.right > versus_area.left) {
                 menu_full = want;
-                const int w = versus_area.right - versus_area.left, h = versus_area.bottom - versus_area.top;
-                presenter.set_rect(versus_area.left, versus_area.top, w, want ? h : h / 2);
+                const RECT r = want ? versus_area : versus_rect(versus_area, 1);
+                presenter.set_rect(r.left, r.top, r.right - r.left, r.bottom - r.top);
                 g_window_resized_at = qpc_seconds();
                 frontend.invalidate();
             }
@@ -1966,10 +2009,10 @@ int main(int argc, char** argv) {
                 toast_layer.set_image(toast_pixels.data(), rc.right, rc.bottom);
         }
         // The options that take effect at once (OPTIONS in the pause or the main menu;
-        // a versus: the copy without menus reads save/settings.ini again when the other saves it)
+        // VS clients reload the active VS profile when the host saves it)
         auto apply_settings = [&](const FrontendSettings& s) {
             g_sound.set_volume(float(s.volume));
-            if (g_opt.player != 2) g_sound.set_music_gain(float(s.music));   // (a versus: player 1's copy has the music)
+            if (g_opt.player <= 1) g_sound.set_music_gain(float(s.music));   // (a versus: player 1's copy has the music)
             toast.set_volume(float(s.volume));
             Scsp::set_cubic(g_opt.cubic_samples = s.cubic_samples);
             g_sound.set_rear_boost(g_opt.rear_boost = s.rear_boost);
@@ -2006,7 +2049,7 @@ int main(int argc, char** argv) {
                 g_restart_program = true;   // (from its SEGA logo, once in the attract: runtime.cpp)
             }
             // ASPECT, at once (the running experience's)
-            g_opt.max_aspect = g_opt.player ? 32.0f / 9.0f : FrontendSettings::aspect_ratio(s.aspect);   // (a versus: its half of the screen)
+            g_opt.max_aspect = g_opt.player ? 32.0f / 9.0f : FrontendSettings::aspect_ratio(s.aspect);   // (a versus: its viewport)
             g_opt.pixel_aspect = FrontendSettings::pixel_aspect(s.aspect);
             g_opt.hud_centre = s.aspect == 4 || s.hud_43;
             const bool sync = s.sync_monitor && !g_opt.player;   // (a versus: two games, one monitor: each on its own clock)
@@ -2019,7 +2062,7 @@ int main(int argc, char** argv) {
             g_opt.saturation = s.saturation / 100.0f;
             g_opt.gamma = s.gamma / 100.0f;
             apply_picture_options(renderer, g_opt);
-            g_opt.telemetry = s.telemetry && g_opt.player != 2;   // (telemetry_frame opens or closes the socket at the next frame)
+            g_opt.telemetry = s.telemetry && g_opt.player <= 1;   // (telemetry_frame opens or closes the socket at the next frame)
             g_opt.telemetry_port = s.telemetry_port;
             g_opt.telemetry_format = s.telemetry_format;
             g_pad_rumble = s.vibration;
@@ -2081,15 +2124,16 @@ int main(int argc, char** argv) {
                     frontend.starting = false;
                     frontend.open(Frontend::Screen::Main);
                     break;
-                case Frontend::Action::StartVersus:   // PLAY > 2 PLAYERS: the game starts again as two linked copies (end of main)
+                case Frontend::Action::StartVersus:   // PLAY > VS: the game starts again as linked copies (end of main)
                     save_settings(s);
-                    g_restart = g_restart_versus = true;
+                    g_restart = true;
+                    g_restart_versus = frontend.vs_players;
                     presenter.close();
                     break;
                 case Frontend::Action::QuitToMenu:   // the game over and back to SELECT GAME, unseen (runtime.cpp)
                     if (g_opt.player) {   // a versus: over, and the game starts again with its main menu
                         g_restart = true;
-                        g_restart_versus = false;
+                        g_restart_versus = 0;
                         presenter.close();
                         break;
                     }
@@ -2108,7 +2152,7 @@ int main(int argc, char** argv) {
                 case Frontend::Action::Restart:   // RESTART NOW: saved, closed as on QUIT, started again (end of main)
                     save_settings(s);
                     g_restart = true;
-                    g_restart_versus = g_opt.player != 0;   // (from a versus' pause: the versus again)
+                    g_restart_versus = g_opt.player ? g_opt.vs_players : 0;   // (from a versus' pause: the versus again)
                     presenter.close();
                     break;
                 case Frontend::Action::ToggleFullscreen:
@@ -2124,9 +2168,10 @@ int main(int argc, char** argv) {
                     frontend.invalidate();
                     break;
                 case Frontend::Action::SettingsChanged:
+                    if (g_opt.player) vs::limit(s, g_opt.vs_players);
                     apply_settings(s);
                     save_settings(s);
-                    if (g_opt.player) g_link.settings_changed();   // (a versus: the other copy reads them again)
+                    if (g_opt.player) g_link.settings_changed();   // (a versus: the other copies read them again)
                     break;
                 default: break;
                 }
@@ -2764,7 +2809,8 @@ int main(int argc, char** argv) {
             shown >= last_shot + shots_every) {
             last_shot = shown;
             // (a versus' second copy shares the folder: its own)
-            const char* dir = g_opt.player == 2 ? "out/shots_p2" : "out/shots";
+            const char* dir = g_opt.player == 4 ? "out/shots_p4" : g_opt.player == 3 ? "out/shots_p3"
+                              : g_opt.player == 2 ? "out/shots_p2" : "out/shots";
             CreateDirectoryA(dir, nullptr);
             char path[64];
             snprintf(path, sizeof(path), "%s/%06llu.bmp", dir, (unsigned long long)shown);
@@ -2878,7 +2924,7 @@ int main(int argc, char** argv) {
         {   // a versus' window on screen after its first picture; the old copy's curtain lifted once all is ready
             static int drawn = 0, ready_frames = 0, other_hidden = 0;
             if (++drawn >= 2 && !presenter.shown()) {   // (player 2: never the keyboard)
-                presenter.show(g_opt.player != 2);
+                presenter.show(g_opt.player <= 1);
                 printf("[display] the window on screen after %d pictures (%.1f s)%s\n", drawn, (GetTickCount64() - g_launch_ms) / 1000.0,
                        presenter.shown() ? "" : ": not yet, again at the next one");
             }
@@ -2888,16 +2934,16 @@ int main(int argc, char** argv) {
             }
             if (!g_curtain_event.empty() && presenter.shown()) {
                 bool all_ready = true;
-                if (g_opt.player == 1) {   // both halves on screen, at the linked game's selects, the picture back
-                    HWND other = reinterpret_cast<HWND>(uintptr_t(g_link.window_of(1)));
+                if (g_opt.player == 1) {   // all visible seats on screen, at the linked game's selects, the picture back
                     const bool in = g_versus_entry == 0 && !g_boot_skip;
-                    // (player 2's window still unseen a moment after both are in: on screen from here)
-                    other_hidden = in && other && !IsWindowVisible(other) ? other_hidden + 1 : 0;
-                    if (other_hidden == 30) {
-                        ShowWindowAsync(other, SW_SHOWNOACTIVATE);
-                        printf("[versus] player 2's window was not on screen yet: shown from player 1's copy\n");
+                    all_ready = in;
+                    other_hidden = in ? other_hidden + 1 : 0;
+                    for (int p = 2; p <= g_opt.vs_players; ++p) {
+                        HWND other = reinterpret_cast<HWND>(uintptr_t(g_link.window_of(p - 1)));
+                        if (other && IsWindowVisible(other)) continue;
+                        all_ready = false;
+                        if (other && other_hidden && other_hidden % 30 == 0) ShowWindowAsync(other, SW_SHOWNOACTIVATE);
                     }
-                    all_ready = other && IsWindowVisible(other) && in;
                 }
                 ready_frames = all_ready ? ready_frames + 1 : 0;
                 if (ready_frames >= 10) curtain_ready();   // (a few pictures in: the window settled)
@@ -2982,7 +3028,10 @@ int main(int argc, char** argv) {
         RECT r{};
         if (g_restart_versus || g_opt.player) r = presenter.monitor_rect();   // (a versus: the whole monitor)
         else GetWindowRect(presenter.hwnd(), &r);
-        curtain_up(r, frontend, g_restart_versus ? L"2 PLAYERS: player 1 on the top half of the screen, player 2 on the bottom one"
+        curtain_up(r, frontend, g_restart_versus == 1 ? L"1 PLAYER   /   VS CPU"
+                          : g_restart_versus == 2 ? L"2 PLAYERS   /   P1 top, P2 bottom"
+                          : g_restart_versus == 3 ? L"3 PLAYERS   /   P1 top, P2 and P3 bottom"
+                          : g_restart_versus == 4 ? L"4 PLAYERS   /   P1 and P2 top, P3 and P4 bottom"
                           : g_opt.player   ? L"Back to the main menu"
                                            : L"The game starts again");
         curtain = g_curtain.hwnd;
@@ -3006,7 +3055,8 @@ int main(int argc, char** argv) {
     g_pads.shutdown();
     if (g_restart) {   // RESTART NOW: the same exe, command line, folder and environment, straight to the main menu
         SetEnvironmentVariableA("SR2_RESTARTED", "1");
-        SetEnvironmentVariableA("SR2_VERSUS", g_restart_versus ? "1" : nullptr);   // (or as a versus: PLAY > 2 PLAYERS)
+        SetEnvironmentVariableA("SR2_VS_PLAYERS", g_restart_versus ? std::to_string(g_restart_versus).c_str() : nullptr);
+        SetEnvironmentVariableA("SR2_VERSUS", g_restart_versus ? "1" : nullptr);   // (or as a versus: PLAY > VS)
         for (const char* aid : {"LW_MENU_KEYS", "LW_MENU_SHOT", "LW_MENU_FILM", "LW_MENU_FILM_KEYS", "LW_MENU_FILM_NOW"})
             SetEnvironmentVariableA(aid, nullptr);   // (debugging aids that drive one run only)
         // Debugging aid: LW_RESTART_FILM / _FILM_KEYS / _AUTO: the restarted run films itself
@@ -3031,7 +3081,8 @@ int main(int argc, char** argv) {
             SetHandleInformation(out, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
             SetHandleInformation(err, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
         }
-        if (g_versus_child) TerminateProcess(g_versus_child, 0);   // (a versus' player 2 goes with this one, now)
+        for (HANDLE child : g_versus_children)
+            if (child) TerminateProcess(child, 0);
         // The new copy sets this event once it is ready to be seen (curtain_ready); meanwhile the curtain stays
         HANDLE ready_event = nullptr;
         volatile LONG* stage_word = nullptr;

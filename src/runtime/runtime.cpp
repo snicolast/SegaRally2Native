@@ -34,6 +34,7 @@
 #include "ffb_model.h"
 #include "jtag.h"
 #include "link_board.h"
+#include "vs_driver.h"
 #include "pad_rumble.h"
 #include "scsi53c810.h"
 #include "../video/tilegen.h"
@@ -458,6 +459,7 @@ uint8_t dev_read8(uint32_t a) {
 // are in, then LinkBoard::claim_call says whether it is said, said once (the other
 // copy said the same just now) or said quieter (the other copy is still talking)
 static void midi_out(uint8_t v) {
+    if (g_opt.vs_bot()) return;
     static uint8_t held[3];
     static int n_held = 0;
     static uint32_t said_once = 0, quieter = 0;
@@ -1371,7 +1373,7 @@ static bool arcade_entry_frame() {
     return true;
 }
 
-// A versus from the menu (PLAY > 2 PLAYERS; app.cpp): each copy of the program
+// A versus from the menu (PLAY > VS; app.cpp): each copy of the program
 // goes by itself from its start to the linked game's first select, unseen and
 // muted like the run to SELECT GAME above. Once the link runs and the attract
 // is on, coins go in (in a linked game a coin is the entry: the other cabinets
@@ -1414,6 +1416,74 @@ static bool versus_entry_frame() {
            (unsigned long long)g_frame, (unsigned long long)(g_frame - waiting_from));
     g_versus_entry = 0;
     return true;
+}
+
+// In a solo duel only P1 can run out of time. The hidden cabinet must
+// stay in the race until then, even if it misses a checkpoint. Let the
+// game handle the finish and results on both ends of the link.
+static void solo_clock_frame() {
+    const bool racing = rd32(SEQUENCE) == 1 && rd32(PHASE) == 1 && rd32(SELECT_STEP) == 17;
+    if (g_opt.player == 1) {
+        g_link.set_human_frames(racing && rd32(G_CAR_STATUS) != 2 && rd32(RACE_RESULT) == 1 ? rd32(G_LEFT) : 0);
+    } else if (racing && rd32(G_CLOCK) == 2 && rd32(G_CAR_STATUS) == 1 && rd32(RACE_RESULT) == 1 && !rd32(G_GOAL)) {
+        // The leader's clock can propagate through the link two frames later.
+        // Only correct a divergent timeout. Let both count through their
+        // last few frames normally so the CPU never extends P1's time.
+        const uint32_t human = g_link.human_frames(), cpu = rd32(G_LEFT);
+        if (human > 3 && cpu <= 2) wr32(G_LEFT, human - 1);
+        else if (!human && cpu) wr32(G_LEFT, 0);
+    }
+}
+
+// The other seat in a solo duel. The master chooses the course. Use the
+// second cabinet's normal car selection, automatic gears and initials, then
+// drive its real car. The driver only controls the wheel and pedals during the race.
+static void cpu_driver_frame() {
+    static vs::Driver driver;
+    static const bool trace = getenv("SR2_CPU_LOG") != nullptr;
+    static bool logged = false;
+    Inputs& in = g_inputs;
+    in.accel = in.brake = 0;
+    in.steer = 128;
+    if (rd32(SEQUENCE) != 1) return;
+    const int step = int32_t(rd32(SELECT_STEP));
+    if (step < 17) {
+        logged = false;
+        if (step >= 7 && step <= 9) wr32(SELECT_CAR, 1); // Corolla
+        if (step >= 10 && step <= 12) wr32(SELECT_GEARS, 0);
+        if (step == 15) {
+            wr8(SELECT, 2);
+            wr8(SELECT + 1, 15);
+            wr8(SELECT + 2, 20);
+            wr32(NAME_DONE, 3);
+        }
+        if (step >= 7 && step <= 15) in.accel = g_frame % 24 < 6 ? 255 : 0;
+        return;
+    }
+    if (rd32(PHASE) != 1) return;
+    if (rd32(G_CAR_STATUS) > 1 || rd32(G_GOAL)) {
+        if (trace && !logged && (rd32(G_GOAL) || rd32(RACE_RESULT) >= 2)) {
+            logged = true;
+            printf("[cpu] race over: progress %d, laps %d/%d, goal %d\n",
+                   int(rd32(G_PROGRESS)), int(rd32(G_LAPS)), int(rd32(G_LAPS_TOTAL)), int(rd32(G_GOAL)));
+        }
+        return;
+    }
+    const uint32_t car = rd32(PLAYER_CAR);
+    const int course = int(rd32(G_ROUND) % 6);
+    if (!car || car >= RAM_SIZE - 0x50 || !driver.load(course, g_crom, g_banked)) return;
+    const vs::Point pos{float(f2d(rd32(car))), float(f2d(rd32(car + 8)))};
+    const float heading = -int16_t(rd16(car + 0x1A)) * (6.28318531f / 65536.f);
+    const float speed = float(f2d(rd32(SPEED)));
+    const int gate = rd32(car + 0x48) & 255;
+    const auto controls = driver.drive(gate, pos, heading, speed);
+    in.steer = controls.wheel;
+    in.accel = controls.gas;
+    in.brake = controls.brake;
+    if (trace && g_frame % 60 == 0)
+        printf("[cpu] %llu route %d gate %d progress %d lap %d x %.1f z %.1f angle %.2f speed %.1f wheel %d gas %d brake %d goal %d\n",
+               (unsigned long long)g_frame, course, gate, int(rd32(G_PROGRESS)), int(rd32(G_LAPS)),
+               pos.x, pos.z, heading, speed, controls.wheel, controls.gas, controls.brake, int(rd32(G_GOAL)));
 }
 
 // The attract never shows with the menu on: a game that ends (the game over,
@@ -1499,6 +1569,7 @@ void rt_event(Ctx& c) {
             g_drive.run_frame();
             ffb_frame();
             g_link.frame();   // (linked cabinets: waits here for the others' frame)
+            if (g_opt.vs_bot() && g_link.broken()) exit_from_game_thread(0);
             g_frame++;
             g_frame_start = g_next_phase;
             tilegen_dump_frame(g_frame);
@@ -1676,6 +1747,10 @@ void rt_event(Ctx& c) {
                 bool name = !in_attract() && int32_t(rd32(SELECT_STEP)) == 15 && rd32(NAME_DONE) != 3;
                 if (name != g_name_entry.exchange(name))
                     printf("[select] name entry %s (frame %llu)\n", name ? "on" : "off", (unsigned long long)g_frame);
+            }
+            if (g_opt.player && g_opt.vs_players == 1 && !g_versus_entry) {
+                solo_clock_frame();
+                if (g_opt.vs_bot()) cpu_driver_frame();
             }
             stats_frame();
             backup_ram_frame();
