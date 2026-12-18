@@ -617,6 +617,7 @@ void r3d_flush() {
     auto state = std::make_shared<R3DFrameState>();
     state->flushed = state->time = qpc_seconds();
     state->vblank = g_frame;
+    state->linked_race = g_opt.player && rd32(SEQUENCE) == 1 && rd32(PHASE) == 1 && rd32(SELECT_STEP) == 17;
     // At real speed the frame is dated by its vblank: the game finishes its
     // frames a few ms after the vblank, by a varying amount, and that jitter
     // would make the interpolated motion uneven
@@ -1418,6 +1419,24 @@ static bool versus_entry_frame() {
     return true;
 }
 
+// SELECT COURSE (0x532C) collects both votes, even on a single PC.
+// Mirror the locked card, never the provisional cursor while P1 scrolls.
+static void solo_course_frame() {
+    constexpr uint32_t cursor = 0x1371C0, confirmed = 0x1371D0, turning = 0x1371BC, timer = 0x22D5F4;
+    const int step = rd32(SEQUENCE) == 1 ? int(rd32(SELECT_STEP)) : -1;
+    if (g_opt.player == 1) {
+        if (step != 6 && step != 7) g_link.set_course_vote(0);
+        else if (step == 6 && rd32(confirmed) && !rd32(turning)) g_link.set_course_vote(rd32(cursor) + 1);
+    } else if (step == 6) {
+        const uint32_t vote = g_link.course_vote();
+        if (vote && vote <= 5) {
+            wr32(cursor, vote - 1);
+            g_inputs.accel = 255;
+        }
+    }
+    if (step == 7 && rd32(timer) > 20) wr32(timer, 20);
+}
+
 // In a solo duel only P1 can run out of time. The hidden cabinet must
 // stay in the race until then, even if it misses a checkpoint. Let the
 // game handle the finish and results on both ends of the link.
@@ -1435,19 +1454,27 @@ static void solo_clock_frame() {
     }
 }
 
-// The other seat in a solo duel. The master chooses the course. Use the
-// second cabinet's normal car selection, automatic gears and initials, then
-// drive its real car. The driver only controls the wheel and pedals during the race.
-static void cpu_driver_frame() {
-    static vs::Driver driver;
+// Both seats measure their own progress. Only the hidden seat takes CPU
+// inputs, through its normal wheel and pedals once the race starts.
+static void solo_driver_frame() {
+    static vs::Driver driver(g_opt.cpu_level);
     static const bool trace = getenv("SR2_CPU_LOG") != nullptr;
     static bool logged = false;
     Inputs& in = g_inputs;
-    in.accel = in.brake = 0;
-    in.steer = 128;
-    if (rd32(SEQUENCE) != 1) return;
+    const bool bot = g_opt.vs_bot();
+    if (bot) {
+        in.accel = in.brake = 0;
+        in.steer = 128;
+    }
+    if (rd32(SEQUENCE) != 1) {
+        g_link.set_distance(INT32_MIN);
+        return;
+    }
     const int step = int32_t(rd32(SELECT_STEP));
     if (step < 17) {
+        driver.reset();
+        g_link.set_distance(INT32_MIN);
+        if (!bot) return;
         logged = false;
         if (step >= 7 && step <= 9) wr32(SELECT_CAR, 1); // Corolla
         if (step >= 10 && step <= 12) wr32(SELECT_GEARS, 0);
@@ -1460,9 +1487,9 @@ static void cpu_driver_frame() {
         if (step >= 7 && step <= 15) in.accel = g_frame % 24 < 6 ? 255 : 0;
         return;
     }
-    if (rd32(PHASE) != 1) return;
-    if (rd32(G_CAR_STATUS) > 1 || rd32(G_GOAL)) {
-        if (trace && !logged && (rd32(G_GOAL) || rd32(RACE_RESULT) >= 2)) {
+    if (rd32(PHASE) != 1 || rd32(G_CAR_STATUS) > 1 || rd32(G_GOAL)) {
+        g_link.set_distance(INT32_MIN);
+        if (bot && trace && !logged && (rd32(G_GOAL) || rd32(RACE_RESULT) >= 2)) {
             logged = true;
             printf("[cpu] race over: progress %d, laps %d/%d, goal %d\n",
                    int(rd32(G_PROGRESS)), int(rd32(G_LAPS)), int(rd32(G_LAPS_TOTAL)), int(rd32(G_GOAL)));
@@ -1471,19 +1498,24 @@ static void cpu_driver_frame() {
     }
     const uint32_t car = rd32(PLAYER_CAR);
     const int course = int(rd32(G_ROUND) % 6);
-    if (!car || car >= RAM_SIZE - 0x50 || !driver.load(course, g_crom, g_banked)) return;
+    if (!car || car >= RAM_SIZE - 0x50 || !driver.load(course, g_crom, g_banked)) {
+        g_link.set_distance(INT32_MIN);
+        return;
+    }
     const vs::Point pos{float(f2d(rd32(car))), float(f2d(rd32(car + 8)))};
     const float heading = -int16_t(rd16(car + 0x1A)) * (6.28318531f / 65536.f);
     const float speed = float(f2d(rd32(SPEED)));
     const int gate = rd32(car + 0x48) & 255;
+    g_link.set_distance(rd32(G_CAR_STATUS) == 1 ? driver.distance(int32_t(rd32(G_PROGRESS)), gate, pos) : INT32_MIN);
+    if (!bot) return;
     const auto controls = driver.drive(gate, pos, heading, speed);
     in.steer = controls.wheel;
     in.accel = controls.gas;
     in.brake = controls.brake;
     if (trace && g_frame % 60 == 0)
-        printf("[cpu] %llu route %d gate %d progress %d lap %d x %.1f z %.1f angle %.2f speed %.1f wheel %d gas %d brake %d goal %d\n",
+        printf("[cpu] %llu route %d gate %d progress %d lap %d x %.1f z %.1f angle %.2f speed %.1f wheel %d gas %d brake %d goal %d gap %d\n",
                (unsigned long long)g_frame, course, gate, int(rd32(G_PROGRESS)), int(rd32(G_LAPS)),
-               pos.x, pos.z, heading, speed, controls.wheel, controls.gas, controls.brake, int(rd32(G_GOAL)));
+               pos.x, pos.z, heading, speed, controls.wheel, controls.gas, controls.brake, int(rd32(G_GOAL)), g_link.rival_gap());
 }
 
 // The attract never shows with the menu on: a game that ends (the game over,
@@ -1750,7 +1782,8 @@ void rt_event(Ctx& c) {
             }
             if (g_opt.player && g_opt.vs_players == 1 && !g_versus_entry) {
                 solo_clock_frame();
-                if (g_opt.vs_bot()) cpu_driver_frame();
+                solo_driver_frame();
+                solo_course_frame();
             }
             stats_frame();
             backup_ram_frame();

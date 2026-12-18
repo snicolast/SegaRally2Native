@@ -48,6 +48,7 @@ static FrontendSettings changed() {
     s.soft = false, s.hdr = false, s.reflections = false, s.gi = 0, s.dust = false, s.object_distance = 150;
     s.sharpen = false, s.hd_hud = false, s.hd_liveries = false;
     s.speed_blur = 3;
+    s.cpu_level = 2;
     s.difficulty = 3, s.game_mode = 1, s.default_view = 1, s.speed_kmh = 0;
     s.aspect = 2, s.hud_43 = true, s.free_play = false, s.experience = 1;
     s.smooth = false, s.sync_monitor = true, s.saturation = 120, s.gamma = 130, s.vibration = 1, s.trigger_rumble = 40;
@@ -182,12 +183,12 @@ int main() {
         Options o;
         options_from_settings(o, a);
         CHECK(o.dlaa && o.dlss == 2 && std::fabs(o.bloom - BLOOM_STRENGTH[3]) < 1e-6f && o.haze == 0.0f);
-        CHECK(o.difficulty == 3 && o.free_play == -1 && !o.arcade);
+        CHECK(o.cpu_level == 2 && o.difficulty == 3 && o.free_play == -1 && !o.arcade);
         FrontendSettings b;
         settings_from_options(b, o);
         CHECK(b.aa == a.aa && b.bloom == a.bloom && b.haze == a.haze && b.object_distance == a.object_distance);
         CHECK(b.speed_blur == a.speed_blur);
-        CHECK(b.difficulty == a.difficulty && b.saturation == a.saturation && b.gamma == a.gamma && b.render_scale == a.render_scale);
+        CHECK(b.cpu_level == a.cpu_level && b.difficulty == a.difficulty && b.saturation == a.saturation && b.gamma == a.gamma && b.render_scale == a.render_scale);
         a.experience = 1;   // ARCADE ORIGINAL: the operator's own settings
         options_from_settings(o, a);
         CHECK(o.arcade && o.difficulty == -1 && o.free_play == 0);

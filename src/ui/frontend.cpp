@@ -590,7 +590,12 @@ void Frontend::activate(const Item& it, int dir) {
     case OPT_ARCADE_ASPECT: arcade_side().aspect = (arcade_side().aspect + dir + 5) % 5; push(Action::SettingsChanged); break;
     case GHOST: break;                               // coming soon
     case VERSUS: slide_to(Screen::Versus, 0); break;
-    case VS_ONE: case VS_TWO: case VS_THREE: case VS_FOUR:
+    case VS_ONE:
+        vs_players = 1;
+        setup_open_ = true;
+        setup_sel_ = 0;
+        break;
+    case VS_TWO: case VS_THREE: case VS_FOUR:
         vs_players = 1 + int(it.id) - int(VS_ONE);
         push(Action::StartVersus);
         break;
@@ -813,7 +818,7 @@ bool Frontend::key(int vk) {
     }
     if (slide_from_ >= 0) finish_slide();   // the entries moving: in place at once, and the key does its job
     if (drop_open_) return drop_key(vk);
-    if (setup_open_ && screen_ == Screen::Play) return setup_key(vk);
+    if (setup_open_) return setup_key(vk);
     if (restart_open_) {
         switch (vk) {
         case VK_LEFT: case 'A': case VK_RIGHT: case 'D': case VK_TAB: restart_button_ ^= 1; dirty_ = true; break;
@@ -902,8 +907,8 @@ void Frontend::mouse_move(int x, int y) {
     if (screen_ == Screen::Splash) return;
     mouse_x_ = x;
     mouse_y_ = y;
-    if (setup_open_ && screen_ == Screen::Play) {   // the race set-up's rows and buttons
-        for (int r = 0; r < 6; r++)
+    if (setup_open_) {   // the race set-up's rows and buttons
+        for (int r = 0; r < setup_rows() + 2; r++)
             if (PtInRect(&setup_rects_[r], POINT{x, y}) && r != setup_sel_) setup_sel_ = r, dirty_ = true;
         return;
     }
@@ -937,8 +942,8 @@ void Frontend::click(int x, int y) {
             }
         return;
     }
-    if (setup_open_ && screen_ == Screen::Play) {
-        for (int r = 0; r < 6; r++)
+    if (setup_open_) {
+        for (int r = 0; r < setup_rows() + 2; r++)
             if (PtInRect(&setup_rects_[r], p)) {
                 setup_sel_ = r;
                 setup_choose(r);
@@ -990,8 +995,8 @@ void Frontend::click(int x, int y) {
 void Frontend::wheel(int x, int y, int delta) {
     if (starting || screen_ == Screen::Splash) return;
     if (screen_ == Screen::Options && wheel_prompt.on) return;
-    if (setup_open_ && screen_ == Screen::Play) {   // over an option: change it
-        if (setup_sel_ < 4) setup_change(setup_sel_, delta > 0 ? +1 : -1);
+    if (setup_open_) {   // over an option: change it
+        if (setup_sel_ < setup_rows()) setup_change(setup_sel_, delta > 0 ? +1 : -1);
         return;
     }
     if (restart_open_) return;
@@ -1205,6 +1210,11 @@ const wchar_t* const SETUP_LABELS[4] = {L"DIFFICULTY", L"GAME MODE", L"DEFAULT V
 
 void Frontend::setup_change(int row, int dir) {
     FrontendSettings& s = settings;
+    if (screen_ == Screen::Versus) {
+        s.cpu_level = (s.cpu_level + dir + 3) % 3;
+        dirty_ = true;
+        return;   // saved on START RACE
+    }
     switch (row) {
     case 0: {
         int at = 0;
@@ -1224,26 +1234,27 @@ void Frontend::setup_change(int row, int dir) {
 
 void Frontend::setup_choose(int row) {
     dirty_ = true;
-    if (row < 4) setup_change(row, +1);
-    else if (row == 4) {   // START RACE: the arcade game, with these
+    if (row < setup_rows()) setup_change(row, +1);
+    else if (row == setup_rows()) {
         setup_open_ = false;
-        push(Action::StartArcade);
+        push(screen_ == Screen::Versus ? Action::StartVersus : Action::StartArcade);
     } else setup_open_ = false;   // BACK: PLAY's page
 }
 
 bool Frontend::setup_key(int vk) {
+    const int rows = setup_rows();
     switch (vk) {
-    case VK_UP: case 'W': setup_sel_ = setup_sel_ >= 4 ? 3 : (setup_sel_ + 4) % 5; break;   // (from the first: START RACE)
-    case VK_DOWN: case 'S': setup_sel_ = setup_sel_ >= 4 ? 0 : setup_sel_ + 1; break;
+    case VK_UP: case 'W': setup_sel_ = setup_sel_ >= rows ? rows-1 : (setup_sel_ + rows) % (rows+1); break;
+    case VK_DOWN: case 'S': setup_sel_ = setup_sel_ >= rows ? 0 : setup_sel_ + 1; break;
     case VK_LEFT: case 'A':
-        if (setup_sel_ < 4) setup_change(setup_sel_, -1);
-        else setup_sel_ = 4;
+        if (setup_sel_ < rows) setup_change(setup_sel_, -1);
+        else setup_sel_ = rows;
         break;
     case VK_RIGHT: case 'D':
-        if (setup_sel_ < 4) setup_change(setup_sel_, +1);
-        else setup_sel_ = 5;
+        if (setup_sel_ < rows) setup_change(setup_sel_, +1);
+        else setup_sel_ = rows+1;
         break;
-    case VK_TAB: if (setup_sel_ >= 4) setup_sel_ ^= 1; break;
+    case VK_TAB: if (setup_sel_ >= rows) setup_sel_ = setup_sel_ == rows ? rows+1 : rows; break;
     case VK_RETURN: case VK_SPACE: setup_choose(setup_sel_); break;
     case VK_ESCAPE: case VK_BACK: setup_open_ = false; break;
     default: return true;
@@ -1268,20 +1279,27 @@ void Frontend::draw_setup() {
     const int w = w_, h = h_;
     fill(0, 0, w, h, 0x000000, 0.6f);
     const int row_h = U(66), pw = std::min(U(820), w - U(80));
-    const int ph = U(150) + 4 * row_h + U(60) + U(64) + U(48);
+    const int rows = setup_rows();
+    const bool cpu = screen_ == Screen::Versus;
+    if (cpu) {
+        const wchar_t* const levels[] = {L"EASY", L"NORMAL", L"HARD"};
+        values[0] = levels[std::clamp(s.cpu_level, 0, 2)];
+        hints[0] = L"Changes the speed of your rival. The race timer stays the same.";
+    }
+    const int ph = U(150) + rows * row_h + U(60) + U(64) + U(48);
     const int x0 = (w - pw) / 2, y0 = std::max(U(20), (h - ph) / 2), x1 = x0 + pw, y1 = y0 + ph, cx = w / 2;
     fill(x0, y0, x1, y1, PANEL, 0.97f);
     frame(x0, y0, x1, y1, std::max(1, U(1)), PAGE_LINE, 1);
     fill(x0, y0, x1, y0 + std::max(2, U(4)), SABER, 1);
-    text(TITLE, U(52), L"ARCADE CLASSIC", cx, y0 + U(26), 1, {0xFFFFFF, 0xE2EAF4, 0, 0, 1, U(3)});
+    text(TITLE, U(52), cpu ? L"VS CPU" : L"ARCADE CLASSIC", cx, y0 + U(26), 1, {0xFFFFFF, 0xE2EAF4, 0, 0, 1, U(3)});
     text(ROW_MEDIUM, U(24), L"RACE OPTIONS", cx, y0 + U(94), 1, {PAGE_DIM, PAGE_DIM});
     int y = y0 + U(140);
     const int lx = x0 + U(56), vx = x1 - U(56);
-    for (int r = 0; r < 4; r++) {
+    for (int r = 0; r < rows; r++) {
         bool sel = r == setup_sel_;
         if (sel) ribbon(x0 + U(24), y, x1 - U(24), y + row_h, row_h * 30 / 100, 0.55f, 0.25f, U(8), U(6), 1);
         else fill(x0 + U(40), y + row_h - 1, x1 - U(40), y + row_h, PAGE_LINE, 0.6f);
-        text(ROW, U(32), SETUP_LABELS[r], lx, y + row_h / 2 - U(21), 0,
+        text(ROW, U(32), cpu ? L"CPU DIFFICULTY" : SETUP_LABELS[r], lx, y + row_h / 2 - U(21), 0,
              sel ? Style{GOLD_TOP, GOLD_BOTTOM, 0, 0, 1, U(2)} : Style{PAGE_TEXT, PAGE_TEXT, 0, 0, 1, U(2)});
         int ay = y + row_h / 2;
         triangle(vx, ay, U(16), +1, sel ? 0xFFE08A : 0x8A98AC, 0.9f);
@@ -1291,20 +1309,21 @@ void Frontend::draw_setup() {
         y += row_h;
     }
     // what the chosen option does (the buttons: what they do)
-    const wchar_t* about = setup_sel_ < 4 ? hints[setup_sel_]
-                           : setup_sel_ == 4 ? L"The arcade game with these options (remembered for the next time)"
-                                             : L"Back to PLAY";
+    const wchar_t* about = setup_sel_ < rows ? hints[setup_sel_]
+                           : setup_sel_ == rows ? (cpu ? L"Race one rival from the same starting grid"
+                                                       : L"The arcade game with these options (remembered for the next time)")
+                                               : (cpu ? L"Back to VS" : L"Back to PLAY");
     text(BODY, U(22), about, cx, y + U(18), 1, {HINT, HINT});
     const wchar_t* names[2] = {L"START RACE", L"BACK"};
     int bw = U(280), bh = U(64), gap = U(40), bx = cx - bw - gap / 2, by = y1 - U(36) - bh;
     for (int b = 0; b < 2; b++) {
         int x = bx + b * (bw + gap);
-        bool sel = setup_sel_ == 4 + b;
+        bool sel = setup_sel_ == rows + b;
         if (sel) ribbon(x, by, x + bw, by + bh, bh * 30 / 100, 0.85f, 0.6f, U(8), U(6), 1);
         else frame(x, by, x + bw, by + bh, std::max(1, U(1)), PAGE_LINE, 1);
         text(TITLE, U(38), names[b], x + bw / 2, by + bh / 2 - U(38) * 75 / 100, 1,
              sel ? Style{GOLD_TOP, GOLD_BOTTOM, 0, 0, 1, U(2)} : Style{PAGE_TEXT, PAGE_TEXT, 0, 0, 1, U(2)});
-        setup_rects_[4 + b] = {x, by, x + bw, by + bh};
+        setup_rects_[rows + b] = {x, by, x + bw, by + bh};
     }
 }
 
@@ -3196,7 +3215,7 @@ bool Frontend::draw(int w, int h, std::vector<uint32_t>& out) {
         shade_backdrop();   // the main menu's shade and logo
     }
     draw_side_menu(list);
-    if (setup_open_ && screen_ == Screen::Play) draw_setup();
+    if (setup_open_) draw_setup();
     if (restart_open_ && screen_ == Screen::Pause) draw_restart();
     dirty_ = slide_from_ >= 0 || gliding_;   // moving: drawn again every refresh
     fade_in();

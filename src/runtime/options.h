@@ -93,6 +93,7 @@ struct Options {
     std::string link;                // --link N/M: this is cabinet N (1 the MASTER) of M on the link
     std::string link_name = "sr2link";   // --link-name: the link's name, the same in every copy
     bool versus = false;   // host of a local VS race
+    int cpu_level = 1;
     int vs_players = 2;    // human seats, excluding the CPU in a solo race
     int player = 0;        // local cabinet number, 0 outside VS
     bool vs_bot() const { return player == 2 && vs_players == 1; }

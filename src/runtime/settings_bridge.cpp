@@ -42,6 +42,7 @@ void options_from_settings(Options& o, const FrontendSettings& ini) {
         o.free_play = ini.free_play;
     } else {   // PC EDITION: PLAY > ARCADE CLASSIC's race set-up
         o.difficulty = ini.difficulty;
+        o.cpu_level = ini.cpu_level;
         o.game_mode = ini.game_mode;
         o.default_view = ini.default_view;
         o.speed_kmh = ini.speed_kmh;
@@ -87,6 +88,7 @@ void settings_from_options(FrontendSettings& s, const Options& o) {
     s.speed_blur = o.speed_blur <= 0 ? 0 : o.speed_blur < 0.6f ? 1 : o.speed_blur < 1.0f ? 2 : 3;
     s.hd_hud = !o.classic_hud;
     s.hd_liveries = !o.classic_liveries;
+    s.cpu_level = o.cpu_level;
     if (o.difficulty >= 0) s.difficulty = o.difficulty;
     if (o.game_mode >= 0) s.game_mode = o.game_mode;
     if (o.default_view >= 0) s.default_view = o.default_view;

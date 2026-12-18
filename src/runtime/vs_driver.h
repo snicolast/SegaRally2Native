@@ -26,7 +26,21 @@ class Driver {
     static uint32_t word(const std::vector<uint8_t>& b, size_t i) {
         return uint32_t(b[i]) << 24 | uint32_t(b[i+1]) << 16 | uint32_t(b[i+2]) << 8 | b[i+3];
     }
+    float metres[257]{};
+    int level;
 public:
+    explicit Driver(int difficulty = 1) : level(std::clamp(difficulty, 0, 2)) {}
+    void reset() { wheel = 0; }
+
+    // Unwrap the local gate against the game's total progress so the gap
+    // remains continuous over the finish line and on laps with a rolling start.
+    int distance(int progress, int gate, Point pos) const {
+        const Point line = road[(gate + 1) & 255] - road[gate];
+        const float t = std::clamp((pos - road[gate]).dot(line) / std::max(.01f, line.dot(line)), 0.f, 1.f);
+        const int lap = int(std::floor((progress - gate + 128) / 256.f));
+        return int(std::round(metres[256] * lap + metres[gate] + t * line.length()));
+    }
+
     bool load(int id, const std::vector<uint8_t>& fixed, const std::vector<uint8_t>& banks) {
         if (id < 1 || id > 5) return false;
         if (course == id) return true;
@@ -54,6 +68,18 @@ public:
         if (id == 4)
             for (int i = 123; i < 130; ++i)
                 road[i] = road[122] + (road[130] - road[122]) * ((i - 122) / 8.f);
+        // On Desert the centres zigzag at changes of width. Round off the
+        // line, keeping the target within three metres of the original gate.
+        if (id == 3) {
+            Point raw[256];
+            std::memcpy(raw, road, sizeof road);
+            for (int i = 0; i < 256; ++i) {
+                const auto shift = (raw[(i+1)&255] + raw[(i+255)&255]) * .5f - raw[i];
+                road[i] = raw[i] + shift * std::min(2.4f, 3.f / std::max(.01f, shift.length()));
+            }
+        }
+        for (int i = 0; i < 256; ++i)
+            metres[i+1] = metres[i] + (road[(i+1)&255] - road[i]).length();
         course = id;
         wheel = 0;
         return true;
@@ -68,8 +94,8 @@ public:
         for (int k = -3; k <= 3; ++k) {
             const Point p = road[(gate+k)&255], d = road[(gate+k+1)&255]-p;
             const Point foot = p + d * std::clamp((car-p).dot(d) / std::max(.01f, d.dot(d)), 0.f, 1.f);
-            float error = (foot-car).length();
-            if (error < best) best = error, origin = foot, next = gate+k+1;
+            float dist = (foot-car).length();
+            if (dist < best) best = dist, origin = foot, next = gate+k+1;
         }
         if (best > 150) return {};
         auto ahead = [&](float metres) {
@@ -85,24 +111,32 @@ public:
         };
         // Look farther down the road as speed rises. Reduce speed in advance of
         // tight corners, then open the throttle again as the bend straightens.
-        const float look = std::clamp(9.f + .38f * speed, 11.f, 34.f);
+        const bool desert = course == 3;
+        const float look = std::clamp(9.f + (desert ? .40f : .38f) * speed, 11.f, 36.f);
+        const float steer = desert ? 3.25f : 1.75f, steerRate = desert ? .16f : .08f;
         Point target = ahead(look) - car;
         float angle = std::atan2(target.x, target.z) - yaw;
         angle = std::atan2(std::sin(angle), std::cos(angle));
-        float desired = std::clamp(angle * 1.75f, -1.f, 1.f);
-        wheel += std::clamp(desired-wheel, -.08f, .08f);
-        float limit = 64.f;
-        const float grip = course == 5 ? 20.f : course == 4 ? 23.f : 28.f;
+        float desired = std::clamp(angle * steer, -1.f, 1.f);
+        wheel += std::clamp(desired-wheel, -steerRate, steerRate);
+        // These are pedal targets in m/s. No changes to engine power, grip or time.
+        static constexpr float speedCap[] = {45.f, 52.f, 72.f};
+        static constexpr float lateral[] = {17.f, 20.f, 25.f};
+        float limit = speedCap[level];
+        const float grip = desert ? lateral[level] : (course == 5 ? 20.f : course == 4 ? 23.f : 28.f) * (.8f + .1f * level);
+        const float stopping = desert ? 52.f : 32.f;
         Point a = origin, b = ahead(16);
         for (int i = 1; i <= 7; ++i) {
             Point c = ahead(16.f * (i+1)), u = b-a, v = c-b;
             float bend = std::abs(std::atan2(u.z*v.x-u.x*v.z, u.dot(v)));
             float radius = 16.f / std::max(.02f, bend);
-            limit = std::min(limit, std::sqrt(radius * grip + 32.f * (i-1) * 16.f));
+            limit = std::min(limit, std::sqrt(radius * grip + stopping * (i-1) * 16.f));
             a = b;
             b = c;
         }
-        if (std::abs(angle) > 1.1f || best > 11.f) limit = std::min(limit, 25.f);
+        if (desert) {
+            if (std::abs(angle) > 1.4f || best > 22.f) limit = std::min(limit, 28.f);
+        } else if (std::abs(angle) > 1.1f || best > 11.f) limit = std::min(limit, 25.f);
         return {128 + int(120 * wheel), speed < limit ? 255 : 0, speed > limit + 3.f ? 195 : 0};
     }
 };

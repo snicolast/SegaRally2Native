@@ -33,6 +33,7 @@ void FrontendSettings::load(const char* path, const char* section) {
         // (the keys of the whole game only in the first section)
         if (!top && (k == "experience" || k == "telemetry" || k == "telemetry_port" || k == "telemetry_format")) continue;
         if (k == "experience") experience = v == "arcade" ? 1 : 0;
+        else if (top && k == "cpu_level") cpu_level = v == "easy" ? 0 : v == "hard" ? 2 : 1;
         else if (k == "aspect") {
             static const char* const NAMES[5] = {"auto", "32:9", "21:9", "16:9", "4:3"};
             for (int a = 0; a < 5; a++)
@@ -108,6 +109,7 @@ std::string FrontendSettings::text(bool section) const {
     std::string out;
     char buf[2048];
     if (!section) out += experience ? "experience = arcade\n" : "experience = pc\n";
+    if (!section) out += cpu_level == 0 ? "cpu_level = easy\n" : cpu_level == 2 ? "cpu_level = hard\n" : "cpu_level = normal\n";
     static const char* const AA[8] = {"msaa", "dlaa", "none", "dlss", "dlss_balanced", "dlss_performance", "dlss_ultra", "fxaa"};
     static const char* const MODELS[4] = {"auto", "k", "m", "l"};
     static const char* const BLOOM[4] = {"off", "low", "medium", "high"};   // also the vibration levels

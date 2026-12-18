@@ -137,6 +137,17 @@ static void duel() {
     host->attach(shared.get(), 0, 2);
     cpu->attach(shared.get(), 1, 2);
     CHECK(!cpu->human_frames());
+    host->set_course_vote(5);
+    CHECK(cpu->course_vote() == 5);
+    host->set_course_vote(0);
+    CHECK(!cpu->course_vote());
+    host->set_distance(125);
+    cpu->set_distance(160);
+    CHECK(host->rival_gap() == 35);
+    cpu->set_distance(94);
+    CHECK(host->rival_gap() == -31);
+    host->set_distance(INT32_MIN);
+    CHECK(!host->rival_gap());
     host->set_human_frames(1200);
     CHECK(cpu->human_frames() == 1200);
     host->set_human_frames(0);

@@ -297,6 +297,7 @@ private:
     // GAME MODE, DEFAULT VIEW, SPEED; then START RACE / BACK). Rows 0-3 the
     // options, 4 START RACE, 5 BACK
     bool setup_open_ = false;
+    int setup_rows() const { return screen_ == Screen::Versus ? 1 : 4; }
     int setup_sel_ = 4;
     RECT setup_rects_[6]{};
     void setup_change(int row, int dir);

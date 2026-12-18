@@ -223,17 +223,28 @@ bool AchievementToast::draw(int w, int h, double now, std::vector<uint32_t>& out
         bool moving = t < SHINE_AT + SHINE_TIME || t > SHOW_SECONDS - SLIDE_OUT;
         toast_redraw = moving || !drawn_;   // resting in its corner: nothing to do
     }
-    if (!resized && !credit_changed && !toast_redraw) return false;
+    if (!resized && !credit_changed && !toast_redraw && drawn_gap_ == gap_) return false;
     if (resized) {
         w_ = w, h_ = h;
         out.assign(size_t(w) * h, 0);
     } else {   // wipe only where the panel and the credit were
-        for (const RECT& r : {dirty_, credit_dirty_})
+        for (const RECT& r : {dirty_, credit_dirty_, gap_dirty_})
             for (LONG y = r.top; y < r.bottom; y++)
                 std::fill(out.begin() + y * w_ + r.left, out.begin() + y * w_ + r.right, 0u);
     }
     px_ = out.data();
-    dirty_ = credit_dirty_ = {};
+    dirty_ = credit_dirty_ = gap_dirty_ = {};
+    drawn_gap_ = gap_;
+    if (gap_) {
+        const float scale = std::min(h / 1080.f, w / 1440.f);
+        const int px = std::max(1, int(25 * scale)), cx = w/2, y = h - 3*px;
+        const std::wstring label = std::to_wstring(std::abs(gap_)) + (gap_ > 0 ? L" m AHEAD" : L" m BEHIND");
+        const int half = (mask(TEXT, px, label).text_w + 4*px)/2;
+        fill(cx-half, y-px/3, cx+half, y+px*3/2, 0x040914, .68f);
+        text(TEXT, px, L"CPU", cx-half + px/2, y, 0, AMBER, AMBER, .95f);
+        text(TEXT, px, label, cx+half - px/2, y, 2, PALE_TOP, PALE_BOTTOM, .95f);
+        gap_dirty_ = {std::max(0, cx-half-px), std::max(0, y-px), std::min(w, cx+half+px), std::min(h, y+px*2)};
+    }
     drawn_ = false;
     if (credit_alpha_ > 0) credit_dirty_ = draw_credit(credit_alpha_);
     if (queue_.empty()) return true;

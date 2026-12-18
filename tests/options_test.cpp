@@ -82,6 +82,14 @@ static void local_vs() {
     CHECK(straight.gas == 255 && straight.wheel == 128 && straight.brake == 0);
     CHECK(driver.drive(30, {0, 150}, 0, 75).brake > 0);
     CHECK(driver.drive(30, {4, 150}, 0, 15).wheel < 128);
+    const int at100 = driver.distance(20, 20, {0, 100});
+    CHECK(driver.distance(30, 30, {0, 152}) - at100 == 52);
+    CHECK(driver.distance(30, 30, {6, 152}) - at100 == 52);
+    CHECK(driver.distance(256, 0, {0, 0}) == driver.distance(255, 255, {0, 0}));
+    vs::Driver easy(0), hard(2);
+    CHECK(easy.load(3, fixed, bank) && hard.load(3, fixed, bank));
+    CHECK(!easy.drive(30, {0, 150}, 0, 50).gas && driver.drive(30, {0, 150}, 0, 50).gas);
+    CHECK(!driver.drive(30, {0, 150}, 0, 60).gas && hard.drive(30, {0, 150}, 0, 60).gas);
 }
 
 int main() {

@@ -219,7 +219,9 @@ static FrontendSettings versus_settings() {
     s.reflections = false;
     s.gi = 0;
     s.music = 5;   // (the music as on the cabinet: under two copies' engines a low one is lost)
+    const int cpu_level = s.cpu_level;   // selected in PLAY > VS, not in the pause profile
     s.load(versus_file());
+    s.cpu_level = cpu_level;
     vs::limit(s, g_opt.vs_players);
     s.experience = 0;   // (always PC EDITION)
     return s;
@@ -1093,6 +1095,7 @@ int main(int argc, char** argv) {
         printf("[video] light x%.2f on the sun and the ambient light\n", g_opt.light_gain);
     }
     R3DSceneBuilder builder;
+    builder.set_linked_motion(g_opt.interp);
     builder.set_remove_letterbox(!g_opt.letterbox);
     pack.set_max_slots(renderer.texture_slots());
     // The race is on FOREST: the round (0x22CF48) is the course id + 6 x the kind, FOREST's id 1
@@ -2005,6 +2008,21 @@ int main(int argc, char** argv) {
                                  g_in_attract && !g_menu_open && !g_boot_skip && !g_arcade_entry && !g_opt.arcade);
             RECT rc;
             GetClientRect(presenter.hwnd(), &rc);
+            if (g_opt.player == 1 && g_opt.vs_players == 1) {
+                // Wait out a brief occlusion. Limit distance updates to five per
+                // second so a changing number doesn't upload a full UI every frame.
+                static double visible_at = 0, next_update = 0;
+                const double now = qpc_seconds();
+                const int gap = g_link.rival_gap();
+                if (frontend.active() || g_boot_skip || !gap || std::abs(gap) < 12 ||
+                    (scene->rival_visible && std::abs(gap) < 180)) {
+                    visible_at = now;
+                    toast.set_rival_gap(0);
+                } else if (now - visible_at >= .35 && now >= next_update) {
+                    toast.set_rival_gap(gap);
+                    next_update = now + .2;
+                }
+            }
             if (toast.draw(rc.right, rc.bottom, qpc_seconds(), toast_pixels))
                 toast_layer.set_image(toast_pixels.data(), rc.right, rc.bottom);
         }
@@ -2056,6 +2074,7 @@ int main(int argc, char** argv) {
             g_opt.sync_monitor = sync;   // (SYNC TO MONITOR: MOTION ORIGINAL)
             if (g_opt.interp != (s.smooth && !sync)) {
                 g_opt.interp = s.smooth && !sync;
+                builder.set_linked_motion(g_opt.interp);
                 renderer.set_interpolation(1.0f);   // the latest game frame as it is
                 renderer.set_back_shift(0.0f);
             }

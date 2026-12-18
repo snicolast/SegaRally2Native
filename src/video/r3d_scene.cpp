@@ -215,6 +215,8 @@ void R3DSceneBuilder::build_front(const R3DFrameState& state, R3DScene& out, Par
         for (uint32_t i = v.trans_first; i < v.trans_first + v.trans_count; i++) out.vertices[i].flags |= R3D_CAR;
     }
     settle_player_car(out);
+    out.rival_visible = false;
+    if (state.linked_race) linked_cars(out, smooth_linked_.load());
     static const float shine = getenv("SR2_SHINE") ? float(atof(getenv("SR2_SHINE"))) : 0.0f;   // the cars' painted shine layer, F of its strength: left out (it veiled the paint, a grey box over the roof); SR2_SHINE=F brings it back
     // (Not the glows the game draws with a texture alpha too, alpha tested,
     // which the shine layer never is: the spectators' camera flashes, turned
@@ -258,6 +260,68 @@ void R3DSceneBuilder::build_front(const R3DFrameState& state, R3DScene& out, Par
     part.instances.swap(viewport_instances_);
     part.texture_ram = texture_ram_;
     part.ms[0] = ms(t0, t1), part.ms[1] = ms(t1, t2), part.ms[2] = ms(t2, t3), part.ms[3] = ms(t3, t4) + ms(t4, t4a);
+}
+
+// Linked cabinets draw each forward rival in its own viewport. Track the
+// body, not individual wheels or decals. A small alpha-beta correction
+// before vertex pairing keeps constant velocities intact. The previous
+// endpoint is the exact corrected mesh that was shown on the last frame.
+void R3DSceneBuilder::linked_cars(R3DScene& out, bool smooth) {
+    for (const auto& v : out.viewports) {
+        if (v.opaque_count < 300 || v.build_index >= viewport_instances_.size()) continue;
+        const bool mirror = v.w < 300 && v.h < 65;
+        if (!mirror && (v.world || v.w < 495)) continue;
+        auto& list = viewport_instances_[v.build_index];
+        if (!mirror && list.size() > 80) continue;
+        const R3DInstance* body = nullptr;
+        for (const auto& in : list) {
+            if (in.polygons < 200 || in.opaque[1] <= in.opaque[0] || in.origin[2] >= -1.f) continue;
+            if (body && in.polygons <= body->polygons) continue;
+            const auto first = v.opaque_first + in.opaque[0], end = v.opaque_first + in.opaque[1];
+            if (end > out.vertices.size()) continue;
+            if (v.world && !(out.vertices[first].flags & R3D_ACTOR)) continue;
+            if (!mirror && (out.vertices[first].flags & R3D_CAR)) continue;
+            for (auto i = first; i < end; i += 3)
+                if (out.vertices[i].flags & R3D_SPECULAR) { body = &in; break; }
+        }
+        if (!body) continue;
+        const auto* p = body->origin;
+        const bool visible = std::abs(v.proj[0]*p[0] + v.proj[8]*p[2]) <= -p[2] + 1.5f &&
+                             std::abs(v.proj[5]*p[1] + v.proj[9]*p[2]) <= -p[2] + 1.f;
+        // The mirror retains a car model long after it is too small to see.
+        // It shares its viewport with the scenery. Never move that viewport.
+        out.rival_visible |= visible && -p[2] < (mirror ? 70.f : 160.f);
+        if (mirror || !smooth) continue;
+        auto& m = rival_motion_[v.node];
+        float shift[3]{};
+        const bool consecutive = m.model == body->model && out.frame == m.frame + 1;
+        float worst = 0;
+        for (int k = 0; k < 3; ++k) {
+            shift[k] = m.centre[k] + m.velocity[k] - p[k];
+            worst = std::max(worst, std::abs(shift[k]));
+        }
+        // No history across cuts, skipped frames, collisions or a different car.
+        const float weight = consecutive && m.moving ? .55f * std::clamp((.14f-worst)/.10f, 0.f, 1.f) : 0.f;
+        for (int k = 0; k < 3; ++k) {
+            const float speed = p[k] - m.centre[k];
+            m.velocity[k] = !consecutive ? 0.f : speed + 1.35f*weight*shift[k];
+            shift[k] *= weight;
+            m.centre[k] = p[k] + shift[k];
+        }
+        m.moving = consecutive;
+        m.model = body->model;
+        m.frame = out.frame;
+        if (!weight) continue;
+        auto move = [&](auto& vertices, uint32_t first, uint32_t count) {
+            for (auto i = first; i < first + count; ++i)
+                for (int k = 0; k < 3; ++k) vertices[i].pos[k] += shift[k];
+        };
+        move(out.vertices, v.opaque_first, v.opaque_count);
+        move(out.vertices, v.trans_first, v.trans_count);
+        move(out.backs, v.back_first, v.back_count);
+        for (auto& in : list)
+            for (int k = 0; k < 3; ++k) in.origin[k] += shift[k];
+    }
 }
 
 void R3DSceneBuilder::build_back(R3DScene& out, Part& part) {

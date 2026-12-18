@@ -5,6 +5,7 @@
 #pragma once
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -124,6 +125,7 @@ struct R3DScene {
     bool backs_packed = false;   // pack_backs has run on them (PHOTO MODE)
     uint64_t frame = 0;
     size_t polygons = 0;
+    bool rival_visible = false;   // VS: another car in view or in the mirror
     size_t moving = 0;   // vertices whose position changed since the previous frame
     // Viewport v's projection at t (smooth motion), its lens blended from the
     // previous frame's to now's. A camera that zooms every frame (the
@@ -138,6 +140,7 @@ struct R3DScene {
 
 class R3DSceneBuilder {
 public:
+    void set_linked_motion(bool smooth) { smooth_linked_ = smooth; }
     void set_vrom(const uint8_t* data, size_t size) {
         vrom_ = data;
         vrom_words_ = size / 4;
@@ -350,7 +353,16 @@ private:
         float raw = 0;                   // the last measurement
         bool kerb = false;               // a step under the car is being waited out
     };
-    std::unordered_map<uint32_t, CarLift> car_lifts_;   // by the car's viewport
+    std::unordered_map<uint32_t, CarLift> car_lifts_;
+    std::atomic<bool> smooth_linked_{false};
+    struct RivalMotion {
+        uint64_t frame = ~0ull;
+        uint32_t model = 0;
+        float centre[3]{}, velocity[3]{};
+        bool moving = false;
+    };
+    std::unordered_map<uint32_t, RivalMotion> rival_motion_;
+    void linked_cars(R3DScene& out, bool smooth);   // by the car's viewport
     float fov_widened_ = 1.0f;
     float view_wide_ = 1.0f;
     TexturePack* pack_ = nullptr;

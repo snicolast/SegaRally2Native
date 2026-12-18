@@ -28,6 +28,7 @@ struct R3DFrameState {
     // game's own timeline (the vblank it was made in, so frames are evenly
     // spaced for the interpolation), `flushed` when the game finished it
     double time = 0, flushed = 0;
+    bool linked_race = false;   // local VS, on track only
     uint64_t vblank = 0;   // the game's frame counter when it was finished
 };
 

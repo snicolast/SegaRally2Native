@@ -47,6 +47,7 @@ struct FrontendSettings {
     // operator settings word, RAM 0x4A9D18): 0 NORMAL, 1 HARD, 2 VERY HARD,
     // 3 VERY EASY, 4 EASY. It sets the time at the start and at each checkpoint
     int difficulty = 0;
+    int cpu_level = 1;   // VS CPU only: Easy, Normal, Hard. Independent of the arcade timer.
     // PLAY > ARCADE CLASSIC's race set-up, the other operator settings (GAME
     // ASSIGNMENTS; runtime.cpp): GAME MODE 0 NORMAL / 1 SPECIAL, DEFAULT VIEW
     // 0 DRIVER / 1 BEHIND, SPEED 1 KM/H / 0 MPH (the operator's defaults)
