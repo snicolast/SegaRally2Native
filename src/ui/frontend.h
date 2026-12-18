@@ -30,7 +30,7 @@ public:
                         QuitToMenu, StartDebug, DisplayChanged, Restart,
                         WheelRow, WheelCancel, WheelChoose, WheelClear,
                         BindRow, BindKey, BindClear, CancelPlay,
-                        StartVersus };   // StartVersus: PLAY > 2 PLAYERS (app.cpp: the game starts again as a versus)     // BindRow / BindClear: CONTROLS' key row bind_row; BindKey: bind_vk pressed while it listens   // WheelRow: WHEEL tab row wheel_row, with wheel_dir   // Restart: RESTART NOW   // DisplayChanged: MODE / RESOLUTION to the window
+                        StartVersus, PhotoMode };   // StartVersus: PLAY > 2 PLAYERS (app.cpp: the game starts again as a versus)     // BindRow / BindClear: CONTROLS' key row bind_row; BindKey: bind_vk pressed while it listens   // WheelRow: WHEEL tab row wheel_row, with wheel_dir   // Restart: RESTART NOW   // DisplayChanged: MODE / RESOLUTION to the window
 
     bool init(const std::string& font_dir);
     void shutdown();
@@ -44,6 +44,7 @@ public:
     void open_splash();
     bool splash() const { return screen_ == Screen::Splash; }
     // The menu is over the frozen game (pause and its settings)
+    bool photo_offered = true;   // PHOTO MODE in the pause: a race is on (not in a versus)
     bool over_game() const { return screen_ == Screen::Pause || (screen_ == Screen::Options && options_from_pause_); }
     // The pause settings stand on the game blurred on the GPU (ui_overlay): a
     // lighter shade then, as OPTIONS over the blurred backdrop. App sets it
@@ -159,7 +160,7 @@ private:
     enum Id {
         PLAY, OPTIONS, QUIT, BACK, RESUME, SETTINGS, QUIT_TO_MENU, TABS,
         RECORDS, ARCADE, GHOST, VERSUS,   // ARCADE, GHOST, VERSUS: PLAY's page
-        PAUSE_CREDIT, PAUSE_QUIT, PAUSE_RESTORE, PC_EDITION,   // ARCADE ORIGINAL's pause: FREE PLAY / COIN, QUIT GAME,
+        PHOTO, PAUSE_CREDIT, PAUSE_QUIT, PAUSE_RESTORE, PC_EDITION,   // ARCADE ORIGINAL's pause: FREE PLAY / COIN, QUIT GAME,
                                                                // RESTORE ORIGINAL, BACK TO PC EDITION
         REC_ROW,                  // a row of RECORDS (nothing to change)
         DEBUG, DEBUG_COURSE, DEBUG_CAR, DEBUG_GEARS, DEBUG_TIME, DEBUG_GO,

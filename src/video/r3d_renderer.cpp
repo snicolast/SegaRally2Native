@@ -283,6 +283,7 @@ bool R3DRenderer::init(VkPresenter& vk, float supersample, int msaa, int aniso, 
     si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
     si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
     si.anisotropyEnable = VK_TRUE;
+    cam_push_ok_ = props.limits.maxPushConstantsSize >= 160;
     si.maxAnisotropy = std::min(16.0f, props.limits.maxSamplerAnisotropy);
     si.maxLod = VK_LOD_CLAMP_NONE;
     vkCreateSampler(dev_, &si, nullptr, &replace_sampler_);
@@ -502,8 +503,10 @@ bool R3DRenderer::init(VkPresenter& vk, float supersample, int msaa, int aniso, 
     VkDescriptorSetLayout r3d_sets[2] = {r3d_set_layout_, r3d_aux_layout_};
     pli.setLayoutCount = 2;
     pli.pSetLayouts = r3d_sets;
-    pli.pushConstantRangeCount = 1;
-    pli.pPushConstantRanges = &pr;
+    // (FREE CAMERA's 32 bytes follow the block, for the vertex stage alone)
+    VkPushConstantRange prs[2] = {pr, {VK_SHADER_STAGE_VERTEX_BIT, 128, 32}};
+    pli.pushConstantRangeCount = cam_push_ok_ ? 2 : 1;
+    pli.pPushConstantRanges = prs;
     vkCreatePipelineLayout(dev_, &pli, nullptr, &r3d_layout_);
     VkPushConstantRange cpr{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(ComposePush)};
     VkDescriptorSetLayout compose_sets[2] = {compose_set_layout_, compose_fx_layout_};
@@ -1521,7 +1524,7 @@ void R3DRenderer::record_uploads(const Frame& f) {
         transition(cmd, sky_coords_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         layers_dirty_ = false;
     }
-    const size_t nbacks = vcount && shadowmap_backs() ? scene_->backs.size() : 0;
+    const size_t nbacks = vcount && (shadowmap_backs() || cam_on_) ? scene_->backs.size() : 0;   // (FREE CAMERA draws them too)
     size_t total = vcount + nbacks;
     if (total * sizeof(R3DVertex) > vertices_.size) {
         vkDeviceWaitIdle(dev_);
@@ -2022,8 +2025,13 @@ void R3DRenderer::record_world(const Frame& f) {
                     }
                     vkCmdPushConstants(cmd, r3d_layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                                        sizeof(pc), &pc);
+                    if (cam_push_ok_) vkCmdPushConstants(cmd, r3d_layout_, VK_SHADER_STAGE_VERTEX_BIT, 128, 32, cam_);
                     if (pass == 0) {
                         vkCmdDraw(cmd, count, 1, v.opaque_first, 0);
+                        // FREE CAMERA: what faced away from the game's camera is seen from the other side now
+                        // (the scene leaves those out; the solid ones are kept apart, scene_->backs)
+                        if (cam_on_ && v.back_count && size_t(v.back_first) + v.back_count <= backs_uploaded_)
+                            vkCmdDraw(cmd, v.back_count, 1, uint32_t(vcount + v.back_first), 0);
                         continue;
                     }
                     draw_runs(translucent_, blob_);
@@ -2084,9 +2092,9 @@ void R3DRenderer::record_world_depth(const Frame& f, const R3DViewport& w, bool 
     else memcpy(wp, w.proj, sizeof(wp));
     float ap[24] = {wp[0] / (full ? widen : 1.0f), wp[5], wp[8] / (full ? widen : 1.0f),
                     wp[9], vx * sx + jitter_x, w.y * sy + jitter_y, vw * sx, w.h * sy,
-                    ao_radius, std::min(ao_strength_, 1.0f) * 0.85f * ao_gain, w.fog_density, w.fog_start,
-                    alpha_seed, 0.12f * float(out_h), rt_ao_ ? ao_rays : 0.0f, rt_split ? 1.0f : 0.0f,
-                    rt_gi_ ? gi.strength : 0.0f, rt_gi_ ? gi.rays : 0.0f, gi.reach, gi_turn(),
+                    ao_radius, cam_on_ ? 0.0f : std::min(ao_strength_, 1.0f) * 0.85f * ao_gain, w.fog_density, w.fog_start,
+                    alpha_seed, 0.12f * float(out_h), rt_ao_ && !cam_on_ ? ao_rays : 0.0f, rt_split ? 1.0f : 0.0f,
+                    rt_gi_ && !cam_on_ ? gi.strength : 0.0f, rt_gi_ && !cam_on_ ? gi.rays : 0.0f, gi.reach, gi_turn(),
                     w.ambient * light_gain_, 0.0f, 0.0f, 0.0f};
     auto fullscreen = [&](VkPipeline pipe, Image& target, VkImageView view, uint32_t tw, uint32_t th) {
         VkRenderingAttachmentInfo at{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};

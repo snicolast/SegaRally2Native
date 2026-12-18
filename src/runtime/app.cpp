@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <deque>
 #include <future>
 #include <memory>
@@ -48,6 +49,7 @@
 #include "../ui/achievement_toast.h"
 #include "../ui/frontend.h"
 #include "../ui/menu_music.h"
+#include "../video/image_io.h"
 #include "../video/pack2d.h"
 #include "../video/r3d_dust.h"
 #include "../video/r3d_renderer.h"
@@ -501,6 +503,60 @@ static void curtain_ready() {
     }
     printf("[menu] ready: the curtain goes\n");
     g_curtain_event.clear();
+}
+
+// ---- PHOTO MODE ----
+// F8 in the game, the right stick's click, or the pause's entry: the game stands still, the texts over it are hidden
+// (H brings them back), ENTER saves the picture as photos/photo_<date>.png, ESC or F8 goes back to the game
+static bool g_photo_on = false, g_photo_hide_hud = true, g_photo_take = false, g_photo_ui_hidden = false, g_hud_dirty = false;
+static double g_photo_msg_until = 0;
+static wchar_t g_photo_msg[160] = L"";
+// The free camera: where it is (the game camera's axes), where it looks (radians)
+static float g_cam_x = 0, g_cam_y = 0, g_cam_z = 0, g_cam_yaw = 0, g_cam_pitch = 0;
+static bool g_cam_moved = false;
+static void photo_reset_camera() {
+    g_cam_x = g_cam_y = g_cam_z = g_cam_yaw = g_cam_pitch = 0;
+    g_cam_moved = false;
+}
+// Only in a race (the countdown included): not on the selects, the screens after it or the attract
+static bool photo_allowed() {
+    return !g_in_attract && !g_boot_skip && rd32(game_ram::SEQUENCE) == 1 && rd32(game_ram::PHASE) == 1 &&
+           rd32(game_ram::SELECT_STEP) == 17;
+}
+static void photo_enter() {
+    if (!photo_allowed()) return;
+    photo_reset_camera();
+    g_photo_on = g_photo_hide_hud = g_hud_dirty = true;
+    g_menu_open = g_hold = true;
+}
+static void photo_leave() {
+    photo_reset_camera();
+    g_photo_on = false;
+    g_hud_dirty = true;
+    g_menu_open = g_hold = false;
+}
+
+// The BMP the presenter wrote (32 bit, BGRA) as a PNG; false while the file is not whole yet
+static bool bmp_to_png(const std::string& bmp, const std::string& png) {
+    FILE* f = fopen(bmp.c_str(), "rb");
+    if (!f) return false;
+    BITMAPFILEHEADER fh{};
+    BITMAPINFOHEADER ih{};
+    bool ok = fread(&fh, sizeof fh, 1, f) == 1 && fread(&ih, sizeof ih, 1, f) == 1 && fh.bfType == 0x4D42 && ih.biBitCount == 32;
+    const int w = ok ? int(ih.biWidth) : 0, h = ok ? std::abs(int(ih.biHeight)) : 0;
+    std::vector<uint8_t> px;
+    ok = ok && w > 0 && h > 0;
+    if (ok) {
+        px.resize(size_t(w) * h * 4);
+        ok = fread(px.data(), 1, px.size(), f) == px.size();
+    }
+    fclose(f);
+    if (!ok) return false;
+    for (size_t i = 0; i < px.size(); i += 4) {
+        std::swap(px[i], px[i + 2]);
+        px[i + 3] = 255;
+    }
+    return png_save(png, w, h, px.data());
 }
 
 // ---- A versus on one PC (experimental) ----
@@ -1254,6 +1310,7 @@ int main(int argc, char** argv) {
         else if (getenv("LW_MENU_KEYS") || getenv("LW_MENU_SHOT") || getenv("SR2_RESTARTED")) frontend.open(Frontend::Screen::Main);
         else frontend.open_splash();
         g_menu_open = !g_opt.arcade && !g_opt.player;
+        frontend.photo_offered = false;
         presenter.input_hook = [&](UINT msg, WPARAM wp, LPARAM lp) -> bool {
             // A test run in the background (LW_BACKGROUND): the menus only take the scripted keys
             // (LW_MENU_KEYS...), not the wheel or the pointer of someone working over the window
@@ -1261,6 +1318,21 @@ int main(int argc, char** argv) {
             if (background && msg != WM_KEYDOWN) return msg == WM_MOUSEMOVE || msg == WM_LBUTTONDOWN ||
                                                          msg == WM_RBUTTONDOWN || msg == WM_MOUSEWHEEL;
             int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
+            if (g_photo_on) {   // PHOTO MODE: the keys are its own
+                if (msg == WM_KEYDOWN) {
+                    const bool repeat = (lp & 0x40000000) != 0;
+                    if (wp == 'R' && !repeat) photo_reset_camera();   // back to the game's own view
+                    else if ((wp == VK_ESCAPE || wp == VK_F8) && !repeat) photo_leave();
+                    else if ((wp == VK_RETURN || wp == VK_SPACE) && !repeat) g_photo_take = true;
+                    else if (wp == 'H' && !repeat) g_photo_hide_hud = !g_photo_hide_hud, g_hud_dirty = true;
+                }
+                return msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MOUSEWHEEL;
+            }
+            if (!frontend.active() && msg == WM_KEYDOWN && wp == VK_F8 && !(lp & 0x40000000) && !g_opt.player && !g_in_attract &&
+                !g_boot_skip) {
+                photo_enter();
+                return true;
+            }
             if (!frontend.active()) {   // in the game: Esc pauses
                 if (msg == WM_KEYDOWN && wp == VK_ESCAPE) {
                     frontend.open(Frontend::Screen::Pause);
@@ -1471,8 +1543,14 @@ int main(int argc, char** argv) {
         renderer.set_sr2_hud_splits(l.hud_splits);
         renderer.set_sr2_hud_over_picture(l.hud_over_picture);
         renderer.set_overlay_brightness(l.overlay_brightness);
-        renderer.set_text_cells(l.text_cells.data());
-        renderer.set_layers(l.back.data(), l.front.data());
+        if (g_photo_on && g_photo_hide_hud) {   // PHOTO MODE: without the game's own texts over the picture
+            static const std::vector<uint32_t> no_front(SCREEN_W * SCREEN_H, 0), no_text(TextHD::ROW_TEXELS * TextHD::ROWS, 0);
+            renderer.set_text_cells(no_text.data());
+            renderer.set_layers(l.back.data(), no_front.data());
+        } else {
+            renderer.set_text_cells(l.text_cells.data());
+            renderer.set_layers(l.back.data(), l.front.data());
+        }
         shift_from = l.shift_from;
         shift_to = l.shift_to;
         shown = l.frame;
@@ -1892,6 +1970,10 @@ int main(int argc, char** argv) {
                 frontend.refresh_hz = hz;
                 frontend.invalidate();
             }
+            if (const bool offer = !g_opt.player && photo_allowed(); frontend.photo_offered != offer) {   // (the pause's entry)
+                frontend.photo_offered = offer;
+                frontend.invalidate();
+            }
             if (frontend.sync_locked != sync_locked) {   // (SYNC TO MONITOR's hint)
                 frontend.sync_locked = sync_locked;
                 frontend.invalidate();
@@ -1916,8 +1998,16 @@ int main(int argc, char** argv) {
             for (int i : stats_take_new_achievements())   // (ARCADE ORIGINAL: counted, not shown)
                 if (!g_opt.arcade) toast.push(achievement_table()[size_t(i)].name, achievement_table()[size_t(i)].text);
             // The author's credit over the attract (seen with the menu off, --no-menu)
-            toast.set_credit(L"PC port by snicolast", L"github.com/snicolast/SegaRally2Native",
-                             g_in_attract && !g_menu_open && !g_boot_skip && !g_arcade_entry && !g_opt.arcade);
+            if (g_photo_on || qpc_seconds() < g_photo_msg_until) {   // PHOTO MODE's keys, or the photo just saved
+                const bool saved = qpc_seconds() < g_photo_msg_until;
+                toast.set_credit(saved ? L"PHOTO SAVED" : L"PHOTO MODE",
+                                 saved ? g_photo_msg
+                                 : frontend.pad_prompts ? L"A photo   STICKS move and look   LT RT down up   RB fast   LB slow   X texts   Y reset   B exit"
+                                                        : L"ENTER photo   WASD QE move   MOUSE look   H texts   R reset   ESC exit",
+                                 !g_photo_ui_hidden);
+            } else
+                toast.set_credit(L"PC port by snicolast", L"github.com/snicolast/SegaRally2Native",
+                                 g_in_attract && !g_menu_open && !g_boot_skip && !g_arcade_entry && !g_opt.arcade);
             RECT rc;
             GetClientRect(presenter.hwnd(), &rc);
             if (toast.draw(rc.right, rc.bottom, qpc_seconds(), toast_pixels))
@@ -2015,6 +2105,10 @@ int main(int argc, char** argv) {
                     [[fallthrough]];
                 case Frontend::Action::Resume:
                     close_menu();
+                    break;
+                case Frontend::Action::PhotoMode:   // (from the pause)
+                    close_menu();
+                    photo_enter();
                     break;
                 case Frontend::Action::StartDebug:   // DEBUG: a practice race of a course with a car (runtime.cpp, debug_jump_frame)
                     g_debug_jump = frontend.debug_choice;
@@ -2394,7 +2488,7 @@ int main(int argc, char** argv) {
             }
             if (at_quit >= 0 && t >= at_quit) at_quit = -1, presenter.close();
         }
-        if (pad_pause && g_opt.menu && !frontend.active()) {
+        if (pad_pause && g_opt.menu && !frontend.active() && !g_photo_on) {   // (START leaves PHOTO MODE: below)
             frontend.open(Frontend::Screen::Pause);
             pad_in_menu = true;
             g_menu_open = g_hold = true;
@@ -2402,6 +2496,114 @@ int main(int argc, char** argv) {
         press_update();
         parts.input = qpc_seconds() - input_from;
         parts.vibration = g_vibration_seconds;
+        {   // PHOTO MODE's free camera: WASD along the view, Q/E down and up, Shift fast, Ctrl slow, the mouse (left
+            // button held) or the arrows turn it, R puts it back
+            static double cam_t = 0;
+            static POINT last_mouse{};
+            static bool mouse_was_down = false, photo_was = false;
+            const double now = qpc_seconds();
+            const float dt = float(std::min(now - cam_t, 0.1));
+            cam_t = now;
+            // The pad: in the game the right stick's click starts it (if OPTIONS > CONTROLS has nothing on that button); in it
+            // the left stick moves, the right one looks, LT / RT down and up, RB fast, LB slow, A photo, X texts, Y reset, B exit
+            float pad_f = 0, pad_r = 0, pad_u = 0, pad_yaw = 0, pad_pitch = 0, pad_speed = 1;
+            for (int i = 0; i < Gamepads::MAX; i++) {
+                const PadState& p = g_pads.pad(i);
+                if (!p.connected) continue;
+                if (!g_photo_on) {
+                    bool r3_taken = false;   // (CONTROLS gave the button to the car: it stays the car's)
+                    for (int act = 0; act < ACT_COUNT && !r3_taken; act++)
+                        for (int k = 0; k < BIND_SLOTS; k++) r3_taken |= bind_pad(act)[k] == 8;   // (SDL's RIGHT_STICK)
+                    if (p.photo_toggle && !r3_taken && !g_opt.player && !g_menu_open && !frontend.active() && !g_in_attract && !g_boot_skip)
+                        photo_enter();
+                    continue;
+                }
+                if (!photo_was) continue;   // (the A that chose PHOTO MODE in the pause takes no picture)
+                pad_f -= p.ly, pad_r += p.lx, pad_u += p.rt - p.lt, pad_yaw += p.rx, pad_pitch -= p.ry;
+                if (p.rb) pad_speed = 4.0f;
+                if (p.lb) pad_speed = 0.25f;
+                if (p.photo_take) g_photo_take = true;
+                if (p.photo_hud) g_photo_hide_hud = !g_photo_hide_hud, g_hud_dirty = true;
+                if (p.photo_reset) photo_reset_camera();
+                if (p.photo_exit) photo_leave();
+            }
+            photo_was = g_photo_on;
+            auto turn_by = [](float yaw, float pitch) {
+                g_cam_yaw += yaw;
+                g_cam_pitch = std::clamp(g_cam_pitch + pitch, -1.5f, 1.5f);
+                g_cam_moved = true;
+            };
+            auto move_by = [](float forward, float right, float up, float step) {
+                const float fx = std::sin(g_cam_yaw) * std::cos(g_cam_pitch), fy = std::sin(g_cam_pitch),
+                            fz = -std::cos(g_cam_yaw) * std::cos(g_cam_pitch);
+                g_cam_x += (fx * forward + std::cos(g_cam_yaw) * right) * step;
+                g_cam_y += (fy * forward + up) * step;
+                g_cam_z += (fz * forward + std::sin(g_cam_yaw) * right) * step;
+                g_cam_moved = true;
+            };
+            if (g_photo_on && !g_photo_take) {
+                if (pad_f || pad_r || pad_u) move_by(pad_f, pad_r, pad_u, 6.0f * pad_speed * dt);
+                if (pad_yaw || pad_pitch) turn_by(pad_yaw * 1.8f * dt, pad_pitch * 1.3f * dt);
+            }
+            if (g_photo_on && !g_photo_take && GetForegroundWindow() == presenter.hwnd()) {
+                auto down = [](int k) { return (GetAsyncKeyState(k) & 0x8000) != 0; };
+                auto axis = [&](int plus, int minus) { return (down(plus) ? 1.0f : 0.0f) - (down(minus) ? 1.0f : 0.0f); };
+                const float mf = axis('W', 'S'), mr = axis('D', 'A'), mu = axis('E', 'Q');
+                if (mf || mr || mu) move_by(mf, mr, mu, (down(VK_SHIFT) ? 30.0f : down(VK_CONTROL) ? 1.0f : 6.0f) * dt);
+                const float rate = (down(VK_SHIFT) ? 2.0f : 1.0f) * dt;
+                float dyaw = axis(VK_RIGHT, VK_LEFT) * rate, dpitch = axis(VK_UP, VK_DOWN) * rate;
+                POINT m{};
+                GetCursorPos(&m);
+                const bool md = down(VK_LBUTTON);
+                if (md && mouse_was_down) {
+                    dyaw += float(m.x - last_mouse.x) * 0.004f;
+                    dpitch -= float(m.y - last_mouse.y) * 0.004f;
+                }
+                mouse_was_down = md;
+                last_mouse = m;
+                if (dyaw || dpitch) turn_by(dyaw, dpitch);
+            }
+            renderer.set_free_camera(g_photo_on, g_cam_moved, g_cam_x, g_cam_y, g_cam_z, g_cam_yaw, g_cam_pitch);
+        }
+        if (g_hud_dirty && layers_shown) {   // (the picture stands still, so it is redone here)
+            g_hud_dirty = false;
+            apply_2d(*layers_shown);
+        }
+        {   // The photo: the notice goes first, then the picture is taken and written as a PNG
+            static int step = 0, wait = 0;
+            static double take_at = 0;
+            static std::string base;
+            const double now = qpc_seconds();
+            if (g_photo_take) {
+                g_photo_take = false;
+                if (step == 0) {
+                    CreateDirectoryA("photos", nullptr);
+                    const time_t t = time(nullptr);
+                    tm lt{};
+                    localtime_s(&lt, &t);
+                    char name[64];
+                    strftime(name, sizeof name, "photos/photo_%Y%m%d_%H%M%S", &lt);
+                    base = name;
+                    g_photo_ui_hidden = true;
+                    take_at = now + 0.9;
+                    step = 1;
+                }
+            }
+            if (step == 1 && now >= take_at) {
+                presenter.capture_next(base + ".bmp");
+                step = 2;
+                wait = 3;
+            } else if (step == 2 && --wait <= 0) {
+                const bool done = bmp_to_png(base + ".bmp", base + ".png");
+                if (done) {
+                    DeleteFileA((base + ".bmp").c_str());
+                    swprintf(g_photo_msg, 160, L"%hs.png", base.c_str());
+                    g_photo_msg_until = now + 3.0;
+                    printf("[photo] %s.png\n", base.c_str());
+                }
+                if (done || wait <= -200) g_photo_ui_hidden = false, step = 0;   // (else: not written yet)
+            }
+        }
         bool f12 = GetForegroundWindow() == presenter.hwnd() && (GetAsyncKeyState(VK_F12) & 0x8000);
         if (f12 && !f12_was_down) capture_2d = true;
         f12_was_down = f12;

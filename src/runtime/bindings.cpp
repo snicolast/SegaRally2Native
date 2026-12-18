@@ -42,7 +42,7 @@ const int PAD_DEFAULT[ACT_COUNT][BIND_SLOTS] = {
 // the picture capture; on a pad the coin, START and the guide button
 bool reserved_key(int vk) {
     switch (vk) {
-    case VK_ESCAPE: case VK_F2: case VK_F3: case VK_F9: case VK_F11: case VK_F12:
+    case VK_ESCAPE: case VK_F2: case VK_F3: case VK_F8: case VK_F9: case VK_F11: case VK_F12:
     case '1': case '2': case '5': case '6': return true;
     default: return false;
     }

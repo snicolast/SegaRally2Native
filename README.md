@@ -79,7 +79,9 @@ NicoLauncher tells you when there is something new. Press **Update**.
 | Hand brake | Space | X |
 | Coin + start | 5, then 1 | BACK, then START |
 | Pause | Esc | START |
+| Photo mode | F8 | Right stick click |
 
+- **Photo mode** (in a race; also in the pause menu): the game stands still and the camera is free. WASD and Q / E or the left stick and LT / RT move it, the mouse or the right stick turn it; ENTER or A saves a PNG in `photos\`; H or X shows the texts; ESC or B goes back.
 - **OPTIONS > CONTROLS**: remap the car's keys / buttons.
 - **OPTIONS > CONTROLS > STICK AND TRIGGERS**: dead zone and sensitivity of the gamepad's stick and triggers (worn or drifting sticks).
 - PlayStation pads show ✕ ○ □ △. Through Steam Input or DS4Windows: **CONTROLS > BUTTON PROMPTS: PLAYSTATION**.

@@ -43,6 +43,11 @@ struct PadState {
     // are, menus or not: OPTIONS > CONTROLS > STICK AND TRIGGERS' rows show them
     float raw_stick = 0, raw_trigger = 0;
     bool shift_up = false, shift_down = false, view = false, handbrake = false;
+    // PHOTO MODE's (app.cpp), read menus or not: the sticks (dead zone taken out; y down) and triggers, the shoulders held,
+    // and what was pressed since the last poll (A / B as the menus take them, X, Y, START, the right stick's click)
+    float lx = 0, ly = 0, rx = 0, ry = 0, lt = 0, rt = 0;
+    bool lb = false, rb = false;
+    bool photo_take = false, photo_exit = false, photo_reset = false, photo_hud = false, photo_toggle = false;
 };
 
 class Gamepads {

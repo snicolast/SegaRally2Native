@@ -177,6 +177,25 @@ void Gamepads::poll(int rumble, bool focused, bool menu) {
             st.select_dir = 0;
             s.button_steer = 0;
         }
+        {   // PHOTO MODE's
+            auto stick = [&](SDL_GamepadAxis a) {
+                const float v = std::clamp(axis(p, a), -1.0f, 1.0f), m = std::fabs(v);
+                if (m < 0.18f) return 0.0f;
+                const float t = (m - 0.18f) / 0.82f;
+                return std::copysign(t * t, v);   // (fine near the middle)
+            };
+            const bool on = focused;
+            st.lx = on ? stick(SDL_GAMEPAD_AXIS_LEFTX) : 0, st.ly = on ? stick(SDL_GAMEPAD_AXIS_LEFTY) : 0;
+            st.rx = on ? stick(SDL_GAMEPAD_AXIS_RIGHTX) : 0, st.ry = on ? stick(SDL_GAMEPAD_AXIS_RIGHTY) : 0;
+            st.lt = on ? std::clamp(axis(p, SDL_GAMEPAD_AXIS_LEFT_TRIGGER), 0.0f, 1.0f) : 0;
+            st.rt = on ? std::clamp(axis(p, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER), 0.0f, 1.0f) : 0;
+            st.lb = on && down(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER), st.rb = on && down(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
+            st.photo_take = on && pressed(s.nintendo ? SDL_GAMEPAD_BUTTON_EAST : SDL_GAMEPAD_BUTTON_SOUTH);
+            st.photo_exit = on && (pressed(s.nintendo ? SDL_GAMEPAD_BUTTON_SOUTH : SDL_GAMEPAD_BUTTON_EAST) || pressed(SDL_GAMEPAD_BUTTON_START));
+            st.photo_hud = on && pressed(SDL_GAMEPAD_BUTTON_WEST);
+            st.photo_reset = on && pressed(SDL_GAMEPAD_BUTTON_NORTH);
+            st.photo_toggle = on && pressed(SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+        }
         const size_t keys_before = keys_.size();
         if (listening) {   // OPTIONS > CONTROLS waits for a button: the next one pressed (START / BACK: cancel)
             s.dir = -1;

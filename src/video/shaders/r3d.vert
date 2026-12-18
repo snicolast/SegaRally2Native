@@ -28,6 +28,8 @@ layout(push_constant) uniform Viewport {
                      // pre-pass), max anisotropic taps
                      // (0 = no mipmaps), HUD shift (NDC), interpolation between the previous
                      // and current game frame
+    vec4 cam0;       // FREE CAMERA (photo mode; the main pass only): xyz where it is, w 1 while the game stands still for it
+    vec4 cam1;       // cos and sin of its yaw, cos and sin of its pitch
 } vp;
 
 layout(location = 0) out vec3 view_pos;
@@ -110,8 +112,19 @@ void main() {
         lens_before = lens;
         lens_before[0][0] = vp.proj[0][1], lens_before[1][1] = vp.proj[0][2], lens_before[2][0] = vp.proj[1][0], lens_before[2][1] = vp.proj[1][2];
     }
-    gl_Position = lens * vec4(pos, 1.0);
-    vec4 before = lens_before * vec4(mix(in_prev, in_pos, vp.params.w), 1.0);
+    vec3 seen = pos, seen_before = mix(in_prev, in_pos, vp.params.w);
+    if (vp.proj[0][3] == 1.0 && vp.cam0.w > 0.5) {
+        // FREE CAMERA: the picture as seen from the moved and turned camera. Only the screen position moves
+        // (view_pos stays the game camera's, so the light, the fog and the shadows are as they were)
+        for (int i = 0; i < 2; i++) {
+            vec3 q = (i == 0 ? pos : seen_before) - vp.cam0.xyz;
+            q = vec3(vp.cam1.x * q.x - vp.cam1.y * q.z, q.y, vp.cam1.y * q.x + vp.cam1.x * q.z);   // yaw
+            q = vec3(q.x, vp.cam1.z * q.y + vp.cam1.w * q.z, -vp.cam1.w * q.y + vp.cam1.z * q.z);  // pitch
+            if (i == 0) seen = q; else seen_before = q;
+        }
+    }
+    gl_Position = lens * vec4(seen, 1.0);
+    vec4 before = vp.proj[0][3] == 1.0 && vp.cam0.w > 0.5 ? gl_Position : lens_before * vec4(seen_before, 1.0);
     clip_now = gl_Position;
     clip_before = before;
     dust_light = vec4(0.0, 0.0, 0.0, 1.0);

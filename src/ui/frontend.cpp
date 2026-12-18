@@ -237,18 +237,24 @@ std::vector<Frontend::Item> Frontend::items() const {
                 {DEBUG_GO, L"START RACE", L"", L"The game goes through its selects by itself, unseen, and the race starts"},
                 {BACK, L"BACK", L"", L"Return to the main menu"}};
     }
-    case Screen::Pause:
+    case Screen::Pause: {
+        std::vector<Item> items;
         if (arcade)   // ARCADE ORIGINAL: no main menu to go back to; its own entries last, as a group (draw_side_menu)
-            return {{RESUME, L"RESUME", L"", L"Back to the game"},
+            items = {{RESUME, L"RESUME", L"", L"Back to the game"},
                     {SETTINGS, L"SETTINGS", L"", L"Display, sound, controls and the experience"},
                     {PAUSE_QUIT, L"QUIT GAME", L"", L"Close the game"},
                     {PAUSE_CREDIT, L"CREDIT", settings.free_play ? L"FREE PLAY" : L"COIN",
                      settings.free_play ? L"START begins a game, no coin needed" : L"A coin per game (5 or BACK); START adds one"},
                     {PAUSE_RESTORE, L"RESTORE ORIGINAL", L"", L"The arcade's original settings (not the screen or the controls)"},
                     {PC_EDITION, L"BACK TO PC EDITION", L"", L"The PC menu comes back on the next start"}};
-        return {{RESUME, L"RESUME", L"", L"Back to the game"},
+        else
+            items = {{RESUME, L"RESUME", L"", L"Back to the game"},
                 {SETTINGS, L"SETTINGS", L"", L"Display, sound and controls"},
                 {QUIT_TO_MENU, L"QUIT TO MAIN MENU", L"", L"Leave this game and go back to the main menu"}};
+        if (photo_offered)   // after SETTINGS
+            items.insert(items.begin() + 2, {PHOTO, L"PHOTO MODE", L"", L"The game stands still: move the camera and take a picture"});
+        return items;
+    }
     case Screen::Options: {
         static const wchar_t* const AA_HINTS[8] = {
             L"Classic edge smoothing",
@@ -589,6 +595,7 @@ void Frontend::activate(const Item& it, int dir) {
         break;
     case BACK: back(); break;
     case RESUME: push(Action::Resume); break;
+    case PHOTO: push(Action::PhotoMode); break;
     case SETTINGS:
         options_from_pause_ = true;
         tab_ = versus ? int(EXPERIENCE_TAB) + 1 : 0;   // (a versus: no EXPERIENCE section)
