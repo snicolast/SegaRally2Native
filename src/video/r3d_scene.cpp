@@ -95,6 +95,56 @@ void R3DSceneBuilder::build(const R3DFrameState& state, R3DScene& out) {
     build_back(out, own_part_);
 }
 
+// SR2 draws each headlamp as four triangles with a common tip. The large
+// arcade flare is centred inside the car and can fill most of the mirror.
+// Use the body axes and front surface, so the light stays with the nose in
+// either camera. Other glow sprites (flashes, street lights) stay unchanged.
+static void fit_headlamps(R3DScene& scene, const R3DViewport& vp, const std::vector<R3DInstance>& models) {
+    for (const auto& lamp : models) {
+        if (lamp.model != 0x61dff9 || lamp.trans[1] - lamp.trans[0] != 12) continue;
+        const auto& tip = scene.vertices[vp.trans_first + lamp.trans[0]];
+        if (tip.tex != 0x725c0100 || !(tip.flags & R3D_LUMINOUS)) continue;
+
+        // Find the shell beside this flare, not a wheel or another car.
+        const R3DInstance* body = nullptr;
+        float side = 0, best = .45f;
+        for (const auto& m : models) {
+            if (m.opaque[1] - m.opaque[0] < 90) continue;
+            float delta[3];
+            for (int k = 0; k < 3; ++k) delta[k] = lamp.origin[k] - m.origin[k];
+            auto local = [&](int i) {
+                return delta[0]*m.axes[i] + delta[1]*m.axes[i+1] + delta[2]*m.axes[i+2];
+            };
+            const float x = local(0);
+            float error = std::abs(std::abs(x) - .74f) + std::abs(local(3) - .63f) + std::abs(local(6) - .69f);
+            if (error < best) best = error, body = &m, side = std::copysign(1.f, x);
+        }
+        if (!body) continue;
+        const float* a = body->axes;
+        float front = 0;
+        for (uint32_t i = body->opaque[0]; i < body->opaque[1]; ++i) {
+            const auto& v = scene.vertices[vp.opaque_first + i];
+            float z = 0;
+            for (int k = 0; k < 3; ++k) z += (v.pos[k] - body->origin[k]) * a[6+k];
+            front = std::max(front, z);
+        }
+        if (front < 1.5f || front > 2.6f) front = 2.f;
+        float centre[3];
+        for (int k = 0; k < 3; ++k)
+            centre[k] = body->origin[k] + side * .55f * a[k] + .35f * a[3+k] + (front + .08f) * a[6+k];
+        auto fit = [&](uint32_t first, const uint32_t* range) {
+            for (uint32_t i = range[0]; i < range[1]; ++i) {
+                auto& v = scene.vertices[first + i];
+                for (int k = 0; k < 3; ++k)
+                    v.pos[k] = centre[k] + (v.pos[k] - lamp.origin[k]) * .018f;
+                v.color = (v.color & 0xffffffu) | (uint32_t((v.color >> 24) * .58f) << 24);
+            }
+        };
+        fit(vp.opaque_first, lamp.opaque);
+        fit(vp.trans_first, lamp.trans);
+    }
+}
+
 void R3DSceneBuilder::build_front(const R3DFrameState& state, R3DScene& out, Part& part) {
     rd_.reset(state);
     out_ = &out;
@@ -217,6 +267,7 @@ void R3DSceneBuilder::build_front(const R3DFrameState& state, R3DScene& out, Par
     settle_player_car(out);
     out.rival_visible = false;
     if (state.linked_race) linked_cars(out, smooth_linked_.load());
+    for (const auto& v : out.viewports) fit_headlamps(out, v, viewport_instances_[v.build_index]);
     static const float shine = getenv("SR2_SHINE") ? float(atof(getenv("SR2_SHINE"))) : 0.0f;   // the cars' painted shine layer, F of its strength: left out (it veiled the paint, a grey box over the roof); SR2_SHINE=F brings it back
     // (Not the glows the game draws with a texture alpha too, alpha tested,
     // which the shine layer never is: the spectators' camera flashes, turned

@@ -100,7 +100,7 @@ static void local_vs() {
     vs::Driver easy(0), hard(2);
     CHECK(easy.load(3, fixed, bank) && hard.load(3, fixed, bank));
     CHECK(!easy.drive(30, {0, 150}, 0, 50).gas && driver.drive(30, {0, 150}, 0, 50).gas);
-    CHECK(driver.drive(30, {0, 150}, 0, 54).gas);
+    CHECK(driver.drive(30, {0, 150}, 0, 58).gas);
     CHECK(!driver.drive(30, {0, 150}, 0, 60).gas && hard.drive(30, {0, 150}, 0, 60).gas);
 }
 

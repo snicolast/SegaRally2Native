@@ -129,14 +129,15 @@ public:
                 if (std::abs(slip) <= 1.1f) drift += .15f * (slip - drift);
                 else drift = 0;
             } else drift = 0;
-            angle -= (level == 2 ? .70f : .65f) * drift;
+            static constexpr float slipCorrection[] = {.65f, .67f, .73f};
+            angle -= slipCorrection[level] * drift;
         }
         float desired = std::clamp(angle * steer, -1.f, 1.f);
         wheel += std::clamp(desired-wheel, -steerRate, steerRate);
         // These are pedal targets in m/s. No changes to engine power, grip or time.
         static constexpr float speedCap[] = {45.f, 52.f, 72.f};
-        static constexpr float lateral[] = {17.f, 23.f, 29.f};
-        float limit = desert && level == 1 ? 56.f : speedCap[level];
+        static constexpr float lateral[] = {17.f, 26.f, 32.f};
+        float limit = desert && level == 1 ? 59.f : speedCap[level];
         const float grip = desert ? lateral[level] : (course == 5 ? 20.f : course == 4 ? 23.f : 28.f) * (.8f + .1f * level);
         const float stopping = desert ? 52.f : 32.f;
         Point a = origin, b = ahead(16);
