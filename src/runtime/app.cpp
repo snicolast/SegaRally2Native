@@ -822,6 +822,7 @@ int main(int argc, char** argv) {
         if (!has_arg(argc, argv, "--no-interp")) g_opt.interp = ini.smooth;
     }
     if (g_opt.player && g_opt.vs_players >= 3) {
+        g_opt.object_distance = std::min(g_opt.object_distance, 150);
         g_opt.supersample = std::min(g_opt.supersample, 1.f);
         g_opt.gi = g_opt.ray_tracing = g_opt.dlss = 0;
         g_opt.reflections = g_opt.dlaa = false;
@@ -1053,7 +1054,9 @@ int main(int argc, char** argv) {
     if (g_opt.replay.empty() && !(getenv("SR2_SCENE_BENCH") && *getenv("SR2_SCENE_BENCH"))) texture_pack()->load_in_background();
     boot_log("livery list");
 
+    const bool multi_view = g_opt.player && g_opt.vs_players >= 3;
     R3DRenderer renderer;
+    renderer.set_multi_view(multi_view);
     if (!renderer.init(presenter, g_opt.supersample, g_opt.msaa, g_opt.aniso, g_opt.dlaa, g_opt.dlss, g_opt.dlss_model)) {
         fprintf(stderr, "Could not start the 3D renderer\n");
         MessageBoxA(nullptr,
@@ -1095,6 +1098,7 @@ int main(int argc, char** argv) {
         printf("[video] light x%.2f on the sun and the ambient light\n", g_opt.light_gain);
     }
     R3DSceneBuilder builder;
+    builder.set_multi_view(multi_view);
     builder.set_linked_motion(g_opt.interp);
     builder.set_remove_letterbox(!g_opt.letterbox);
     pack.set_max_slots(renderer.texture_slots());
@@ -1201,6 +1205,7 @@ int main(int argc, char** argv) {
     // latest frames, easing down slowly)
     std::shared_ptr<const R3DFrameState> seen;
     double next_period = 1.0 / 57.524, lateness = 0.004;
+    double last_vs_display = 0, last_vs_shown = 0;
     double last_interval = 1.0 / 57.524;   // between the two frames seen before the latest
     DisplayClock display_clock;
 
@@ -1479,7 +1484,7 @@ int main(int argc, char** argv) {
                     if (empty(x, y0, y1)) return x;
                 return 0;
             };
-            const int left = R3DRenderer::SR2_HUD_LEFT_ROWS, top = R3DRenderer::SR2_HUD_TOP_ROWS,
+            const int left = R3DRenderer::SR2_HUD_LEFT_ROWS, top = renderer.hud_top_rows(),
                       bottom = R3DRenderer::SR2_HUD_BOTTOM_ROW;
             // Only with the race HUD's TOTAL TIME and POSITION labels in place
             // (rows 19-28): not the results after it (RETIRED, the stages' list)
@@ -2671,6 +2676,17 @@ int main(int argc, char** argv) {
             seen = latest;
         }
         double shown_time = display - lateness - next_period - 0.0005;
+        // With three or four views the preparation queues can deliver frames
+        // in bursts. Follow the linked clock and absorb small timing corrections
+        // over several refreshes instead of stepping backwards or racing ahead.
+        if (multi_view && interpolating && g_realtime && latest && latest->linked_race && !g_hold) {
+            shown_time = display - lateness - 1.0 / 57.524 - 0.0005;
+            const double dt = display - last_vs_display;
+            if (dt > 0 && dt < .050 && std::abs(shown_time - last_vs_shown - dt) < .035)
+                shown_time = std::clamp(shown_time, last_vs_shown + .90 * dt, last_vs_shown + 1.10 * dt);
+            last_vs_shown = shown_time;
+            last_vs_display = display;
+        } else last_vs_display = 0;
         // The frame to take: the next one in turn once the picture reaches the
         // one built (after a long stop, the one the picture's time is in)
         std::shared_ptr<Prepared> next_ready;

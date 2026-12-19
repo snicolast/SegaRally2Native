@@ -43,6 +43,10 @@ static void local_vs() {
         FrontendSettings s;
         s.render_scale = 150;
         vs::limit(s, n);
+        CHECK(s.object_distance == (n >= 3 ? 150 : 250));
+        s.object_distance = 100;
+        vs::limit(s, n);
+        CHECK(s.object_distance == 100);
         if (n >= 3) CHECK(!s.ray_tracing && !s.reflections && !s.gi && !s.ao && s.aa == 7 && s.render_scale == 100);
         else CHECK(s.ray_tracing && s.reflections && s.gi && s.ao && s.render_scale == 150);
         // Odd dimensions must not leave a strip of desktop, or overlap by one pixel.

@@ -140,6 +140,7 @@ struct R3DScene {
 
 class R3DSceneBuilder {
 public:
+    void set_multi_view(bool on) { multi_view_ = on; }
     void set_linked_motion(bool smooth) { smooth_linked_ = smooth; }
     void set_vrom(const uint8_t* data, size_t size) {
         vrom_ = data;
@@ -354,6 +355,7 @@ private:
         bool kerb = false;               // a step under the car is being waited out
     };
     std::unordered_map<uint32_t, CarLift> car_lifts_;
+    bool multi_view_ = false;
     std::atomic<bool> smooth_linked_{false};
     struct RivalMotion {
         uint64_t frame = ~0ull;

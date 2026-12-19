@@ -71,7 +71,6 @@ struct AtmosphereUniform {
 // The cars, stands and poles are a few units big, so the map covers little
 // ground at a fine texel (at 220 units and 2048 texels the shadows without
 // ray tracing were blotchy and thin ones vanished)
-constexpr uint32_t SHADOW_SIZE = 4096;   // shadow map, square
 constexpr float SHADOW_RANGE = 100.0f;   // how far in front of the camera shadows are drawn (view units)
 // The shadow map's casters include the world's polygons turned away from the
 // camera (R3DScene::backs), as the traced shadows' do: left out, about half
@@ -231,12 +230,13 @@ bool R3DRenderer::init(VkPresenter& vk, float supersample, int msaa, int aniso, 
     if (!create_buffer(layer_staging_, (BACK_W + SCREEN_W) * SCREEN_H * 4 + TEXT_CELLS_BYTES + SKY_COORDS_BYTES,
                        VK_BUFFER_USAGE_TRANSFER_SRC_BIT))
         return false;
+    uploaded_serial_ = ~0ull;
     if (!create_buffer(vertices_, 8u << 20, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT)) return false;
     if (!create_buffer(atmosphere_uniform_, sizeof(AtmosphereUniform), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)) return false;
     memset(atmosphere_uniform_.mapped, 0, sizeof(AtmosphereUniform));
 
     // Clear the texture RAM and the 2D layers once
-    if (!create_image(shadow_map_, SHADOW_SIZE, SHADOW_SIZE, VK_FORMAT_D32_SFLOAT,
+    if (!create_image(shadow_map_, shadow_size_, shadow_size_, VK_FORMAT_D32_SFLOAT,
                       VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_DEPTH_BIT))
         return false;
     if (!create_image(exposure_, 1, 1, VK_FORMAT_R16_SFLOAT,
@@ -1355,7 +1355,7 @@ void R3DRenderer::update_atmosphere(const ScreenLayout& lay, uint32_t target_w, 
                     }
             // Square, on whole texels, so the shadows do not crawl as the camera turns
             float size = std::max(hi[0] - lo[0], hi[1] - lo[1]);
-            float texel = size / float(SHADOW_SIZE);
+            float texel = size / float(shadow_size_);
             float cx = std::floor((lo[0] + hi[0]) * 0.5f / texel) * texel, cy = std::floor((lo[1] + hi[1]) * 0.5f / texel) * texel;
             float zmin = lo[2], zmax = hi[2] + 400.0f, zr = zmax - zmin;
             float* m = shadow_matrix_;   // column-major
@@ -1375,7 +1375,7 @@ void R3DRenderer::update_atmosphere(const ScreenLayout& lay, uint32_t target_w, 
             // illumination puts back into them. SR2_SHADOW_DEPTH: debugging aid)
             static const float depth = getenv("SR2_SHADOW_DEPTH") ? float(atof(getenv("SR2_SHADOW_DEPTH"))) : 1.0f;
             u.shadow[0] = std::min(shadow_strength_, 1.0f) * depth;
-            u.shadow[1] = 1.0f / float(SHADOW_SIZE);
+            u.shadow[1] = 1.0f / float(shadow_size_);
             u.shadow[2] = 2.5f * texel;   // normal offset
             u.shadow[3] = 1.5f * texel / zr;   // depth bias
             // Ray tracing: the same shadows traced through the world instead (no map drawn)
@@ -1551,6 +1551,9 @@ void R3DRenderer::record_uploads(Frame& f) {
         layers_dirty_ = false;
     }
     const size_t nbacks = vcount && (shadowmap_backs() || cam_on_) ? scene_->backs.size() : 0;   // (FREE CAMERA draws them too)
+    // Motion Smooth draws several images of the same scene. Only the
+    // interpolation factor changes. Reuse the resident vertices until set_scene.
+    if (multi_view_ && uploaded_serial_ == scene_serial_ && backs_uploaded_ == nbacks) return;
     size_t total = vcount + nbacks;
     if (total * sizeof(R3DVertex) > vertices_.size) {
         Buffer larger;   // (with room to spare, or else just enough)
@@ -1570,6 +1573,7 @@ void R3DRenderer::record_uploads(Frame& f) {
     if (nbacks)
         memcpy(static_cast<R3DVertex*>(vertices_.mapped) + vcount, scene_->backs.data(), nbacks * sizeof(R3DVertex));
     backs_uploaded_ = nbacks;
+    uploaded_serial_ = scene_serial_;
 }
 
 // Global illumination: the rays for every pixel of the half-size image (16
@@ -1632,7 +1636,7 @@ void R3DRenderer::record_shadows(const Frame& f) {
         sd.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         sd.clearValue.depthStencil = {0.0f, 0};
         VkRenderingInfo sr{VK_STRUCTURE_TYPE_RENDERING_INFO};
-        sr.renderArea = {{0, 0}, {SHADOW_SIZE, SHADOW_SIZE}};
+        sr.renderArea = {{0, 0}, {shadow_size_, shadow_size_}};
         sr.layerCount = 1;
         sr.colorAttachmentCount = 1;
         sr.pColorAttachments = &none;
@@ -1642,9 +1646,9 @@ void R3DRenderer::record_shadows(const Frame& f) {
         vkCmdBindVertexBuffers(cmd, 0, 1, &vertices_.buffer, &zero);
         bind_r3d_sets(cmd, r3d_aux_shadow_set_);   // (the shadow map being drawn: a stand-in for it)
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadow_);
-        VkViewport sv{0, 0, float(SHADOW_SIZE), float(SHADOW_SIZE), 0, 1};
+        VkViewport sv{0, 0, float(shadow_size_), float(shadow_size_), 0, 1};
         vkCmdSetViewport(cmd, 0, 1, &sv);
-        VkRect2D ss{{0, 0}, {SHADOW_SIZE, SHADOW_SIZE}};
+        VkRect2D ss{{0, 0}, {shadow_size_, shadow_size_}};
         vkCmdSetScissor(cmd, 0, 1, &ss);
         // The world. The cars drawn in viewports of their own (CAR: the player's,
         // the rivals near it) do not cast here: without ray tracing their shadow
@@ -1970,7 +1974,7 @@ void R3DRenderer::record_world(const Frame& f) {
                     // goes with its corner of the 2D HUD
                     if (!full && sr2_on) {
                         const int* s = sr2_split_;
-                        bool top = v.y + v.h <= SR2_HUD_TOP_ROWS, bottom = v.y >= SR2_HUD_BOTTOM_ROW - 8;
+                        bool top = v.y + v.h <= hud_top_rows(), bottom = v.y >= SR2_HUD_BOTTOM_ROW - 8;
                         bool top_left = v.y + v.h <= SR2_HUD_LEFT_ROWS;
                         if ((top_left && v.x + v.w <= s[0]) || (bottom && s[2] > 0 && v.x + v.w <= s[2]))
                             vx = v.x + lay.game_x0 - lay.hud_x;
@@ -2286,6 +2290,8 @@ R3DRenderer::ComposePush R3DRenderer::compose_push(const Frame& f) const {
                    .motion = {back_shift_, speed_blur_, lay.view_w * lay.px_aspect / float(SCREEN_H),
                               sr2_on ? float(sr2_split_[0] / 2 | (sr2_split_[1] / 2) << 8 | (sr2_split_[2] / 2) << 16)
                                      : 0.0f}};
+    // The sign selects the taller RANKING table without using another byte.
+    if (multi_view_) pc.motion[3] = -pc.motion[3];
     return pc;
 }
 

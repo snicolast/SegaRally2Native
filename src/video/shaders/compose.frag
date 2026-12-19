@@ -488,13 +488,15 @@ void main() {
             // co-driver's arrow staying in the middle; below the rev counter
             // and the speed (left) and the car / driver (right). The splits
             // are empty columns found in each band (app.cpp, sr2_hud_splits)
-            uint split = uint(pc.motion.w);
+            // Three or four linked players have up to four RANKING rows.
+            float top_right_rows = pc.motion.w < 0.0 ? 160.0 : 128.0;
+            uint split = uint(abs(pc.motion.w));
             float x = (p.x - pc.layer2d.x) / pc.layer2d.y * 496.0;
             float xl = x + shift, xr = x - shift;
             // (the top left goes down to row 200: practice's list of laps)
             bool bottom = row >= 264.0;
             float to_left = row < 200.0 ? float(split & 0xFFu) * 2.0 : bottom ? float(split >> 16 & 0xFFu) * 2.0 : 0.0;
-            float to_right = row < 128.0 ? float(split >> 8 & 0xFFu) * 2.0 : bottom ? to_left : 0.0;
+            float to_right = row < top_right_rows ? float(split >> 8 & 0xFFu) * 2.0 : bottom ? to_left : 0.0;
             if (to_right <= 0.0) to_right = 496.0;
             if (to_left <= 0.0 && to_right >= 496.0) {
                 front = front_layer(q);

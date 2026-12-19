@@ -280,6 +280,8 @@ private:
     bool reflections_ = true;
     float sharpen_ = 0;
     bool fxaa_ = false;
+    uint32_t shadow_size_ = 4096;
+    bool multi_view_ = false;
     Image shadow_map_;                 // depth seen from the sun
     float shadow_strength_ = 0;
     float shadow_matrix_[16] = {};     // view space -> shadow map, this frame
@@ -358,6 +360,7 @@ private:
     float light_gain_ = 1.0f;   // the --light-gain multiplier
     bool motion_pass_ = false;   // pipelines and targets carry motion vectors (DLAA started)
     VkImageView composed_view_ = VK_NULL_HANDLE;   // 3D image the composition samples
+    uint64_t uploaded_serial_ = ~0ull;
     uint64_t scene_serial_ = 0, drawn_serial_ = 0, jitter_index_ = 0;
     float drawn_interp_ = 1.0f;   // interpolation of the previously displayed image
     Buffer texture_staging_, layer_staging_, vertices_;
@@ -368,7 +371,7 @@ private:
     float back_luma_ = 0;   // average brightness of the back layer (0..1, set_layers)
     // The race HUD (r3d_renderer.cpp, sr2_hud_on): its corners go to the
     // corners of a widescreen window. The 2D columns where the top left
-    // (rows 0-199) and the top right (rows 0-127) part from the middle, and
+    // (rows 0-199) and the top right (rows 0-127, or 0-159 for 3/4 players) part from the middle, and
     // where the bottom band (rows 264-383) splits into left / right (0: no
     // split there)
     bool sr2_hud_over_picture_ = false;
@@ -378,7 +381,10 @@ public:
     // the race HUD's texts are up over a 2D picture that fills the screen (sr2_between_screens)
     void set_sr2_hud_over_picture(bool on) { sr2_hud_over_picture_ = on; }
     bool sr2_between_screens() const;
-    static constexpr int SR2_HUD_LEFT_ROWS = 200, SR2_HUD_TOP_ROWS = 128, SR2_HUD_BOTTOM_ROW = 264;   // as compose.frag
+    // Set before init. Each linked view owns its own shadow map.
+    void set_multi_view(bool on) { multi_view_ = on; shadow_size_ = on ? 2048 : 4096; }
+    int hud_top_rows() const { return multi_view_ ? 160 : 128; }
+    static constexpr int SR2_HUD_LEFT_ROWS = 200, SR2_HUD_BOTTOM_ROW = 264;   // as compose.frag
 private:
     bool sr2_hud_on() const;   // the race HUD is on screen and goes to the corners
     bool layers_dirty_ = false;

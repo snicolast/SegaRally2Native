@@ -334,7 +334,9 @@ void R3DSceneBuilder::build_back(R3DScene& out, Part& part) {
     link_previous(out);
     static const bool no_smooth = getenv("SR2_NO_SMOOTH") != nullptr, no_sync = getenv("SR2_NO_SYNC") != nullptr;
     auto t4b = clock::now();
-    if (!no_smooth) smooth_car_normals(out);
+    // The small 3/4-player views keep the original bodywork normals.
+    // Still pair the glass and decals with the car for motion interpolation.
+    if (!no_smooth && !multi_view_) smooth_car_normals(out);
     auto t4c = clock::now();
     if (!no_sync) sync_car_layers(out);
     r3d_sr2_dust(out, link_instances_, part.texture_ram);   // adds vertices: after the pairing

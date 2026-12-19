@@ -29,6 +29,7 @@ template<class Settings> void limit(Settings& s, int humans) {
     if (humans < 3) return;
     s.gi = s.ray_tracing = 0;
     s.reflections = s.ao = false;
+    if (s.object_distance > 150) s.object_distance = 150;
     if (s.render_scale > 100) s.render_scale = 100;
     s.aa = 7; // FXAA, without a separate multi-sample or DLSS history per view
     s.aa_saved = true;
