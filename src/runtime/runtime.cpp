@@ -1463,7 +1463,7 @@ static void solo_clock_frame() {
 // inputs, through its normal wheel and pedals once the race starts.
 static void solo_driver_frame() {
     static vs::Driver driver(g_opt.cpu_level);
-    static const bool trace = getenv("SR2_CPU_LOG") != nullptr;
+    static const int trace = getenv("SR2_CPU_LOG") ? std::max(1, atoi(getenv("SR2_CPU_LOG"))) : 0;
     static bool logged = false;
     Inputs& in = g_inputs;
     const bool bot = g_opt.vs_bot();
@@ -1511,17 +1511,22 @@ static void solo_driver_frame() {
     const float heading = -int16_t(rd16(car + 0x1A)) * (6.28318531f / 65536.f);
     const float speed = float(f2d(rd32(SPEED)));
     const int gate = rd32(car + 0x48) & 255;
-    g_link.set_distance(rd32(G_CAR_STATUS) == 1 ? driver.distance(int32_t(rd32(G_PROGRESS)), gate, pos) : INT32_MIN);
+    if (rd32(G_CAR_STATUS) == 1)
+        g_link.set_distance(driver.distance(int32_t(rd32(G_PROGRESS)), gate, pos),
+                            bot ? 0 : int(std::round(driver.across(gate, pos) * 100.f)));
+    else g_link.set_distance(INT32_MIN);
     if (!bot) return;
     const vs::Point velocity{float(f2d(rd32(car + 0x0C))), float(f2d(rd32(car + 0x14)))};
-    const auto controls = driver.drive(gate, pos, heading, speed, velocity);
+    const auto controls = driver.drive(gate, pos, heading, speed, velocity,
+                                       {g_link.human_ahead(), g_link.human_across_cm() * .01f});
     in.steer = controls.wheel;
     in.accel = controls.gas;
     in.brake = controls.brake;
-    if (trace && g_frame % 60 == 0)
-        printf("[cpu] %llu route %d gate %d progress %d lap %d x %.1f z %.1f angle %.2f speed %.1f wheel %d gas %d brake %d goal %d gap %d\n",
+    if (trace && (trace > 1 || g_frame % 60 == 0))
+        printf("[cpu] %llu route %d gate %d progress %d lap %d x %.1f z %.1f angle %.2f speed %.1f wheel %d gas %d brake %d goal %d gap %d wall %.5f level %d\n",
                (unsigned long long)g_frame, course, gate, int(rd32(G_PROGRESS)), int(rd32(G_LAPS)),
-               pos.x, pos.z, heading, speed, controls.wheel, controls.gas, controls.brake, int(rd32(G_GOAL)), g_link.rival_gap());
+               pos.x, pos.z, heading, speed, controls.wheel, controls.gas, controls.brake, int(rd32(G_GOAL)), g_link.rival_gap(),
+               std::abs(f2d(rd32(0x2242FC))) + std::abs(f2d(rd32(0x224310))), g_opt.cpu_level);
 }
 
 // The attract never shows with the menu on: a game that ends (the game over,

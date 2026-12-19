@@ -141,13 +141,15 @@ static void duel() {
     CHECK(cpu->course_vote() == 5);
     host->set_course_vote(0);
     CHECK(!cpu->course_vote());
-    host->set_distance(125);
+    host->set_distance(125, -140);
     cpu->set_distance(160);
     CHECK(host->rival_gap() == 35);
+    CHECK(cpu->human_ahead() == -35 && cpu->human_across_cm() == -140);
     cpu->set_distance(94);
-    CHECK(host->rival_gap() == -31);
+    CHECK(host->rival_gap() == -31 && cpu->human_ahead() == 31);
     host->set_distance(INT32_MIN);
     CHECK(!host->rival_gap());
+    CHECK(cpu->human_ahead() == INT32_MAX && cpu->human_across_cm() == 0);
     host->set_human_frames(1200);
     CHECK(cpu->human_frames() == 1200);
     host->set_human_frames(0);

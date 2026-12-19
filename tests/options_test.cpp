@@ -101,7 +101,23 @@ static void local_vs() {
     CHECK(easy.load(3, fixed, bank) && hard.load(3, fixed, bank));
     CHECK(!easy.drive(30, {0, 150}, 0, 50).gas && driver.drive(30, {0, 150}, 0, 50).gas);
     CHECK(driver.drive(30, {0, 150}, 0, 58).gas);
-    CHECK(!driver.drive(30, {0, 150}, 0, 60).gas && hard.drive(30, {0, 150}, 0, 60).gas);
+    CHECK(driver.drive(30, {0, 150}, 0, 60).gas);
+    CHECK(!driver.drive(30, {0, 150}, 0, 64).gas && hard.drive(30, {0, 150}, 0, 64).gas);
+
+    // Slip is corrected on tarmac too. A nearby human leaves more room on
+    // the opposite side. Keep that side until the other car is clear.
+    CHECK(hard.load(2, fixed, bank));
+    CHECK(hard.drive(30, {0, 150}, 0, 40, {.25f, .6f}).wheel < 128);
+    CHECK(hard.across(30, {2, 150}) == 2.f);
+    hard.reset();
+    CHECK(hard.drive(30, {0, 150}, 0, 40, {}, {16, 1}).wheel < 128);
+    CHECK(hard.drive(30, {0, 150}, 0, 40, {}, {6, -1}).wheel < 128);
+    for (int i = 0; i < 30; ++i) hard.drive(30, {0, 150}, 0, 40, {}, {-20, -1});
+    CHECK(hard.drive(30, {0, 150}, 0, 40).wheel == 128);
+    hard.reset();
+    CHECK(hard.drive(30, {0, 150}, 0, 40, {}, {16, -1}).wheel > 128);
+    hard.reset();
+    CHECK(hard.drive(30, {0, 150}, 0, 40, {}, {50, -1}).wheel == 128);
 }
 
 int main() {

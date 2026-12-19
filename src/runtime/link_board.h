@@ -49,6 +49,7 @@ struct LinkShared {
     Node node[MAX_NODES];
     // A versus on one PC (app.cpp): what its copies of the program tell each other besides the game's blocks
     std::atomic<int32_t> solo_distance[2]; // signed metres around the course, INT32_MIN off the grid
+    std::atomic<int32_t> human_across_cm;  // VS CPU: P1 relative to the road centre
     std::atomic<uint32_t> course_vote;      // solo: 0 until P1 locks in a card, then its index + 1
     std::atomic<uint32_t> human_frames;    // VS CPU ends with the human's clock
     std::atomic<uint32_t> host_menu;        // player 1's copy has the menus: its pause is everybody's
@@ -115,7 +116,17 @@ public:
             if (!shared_->node[i].entered) return false;
         return true;
     }
-    void set_distance(int m) { if (shared_ && node_ < 2) shared_->solo_distance[node_] = m; }
+    void set_distance(int m, int across_cm = 0) {
+        if (!shared_ || node_ >= 2) return;
+        if (node_ == 0) shared_->human_across_cm = across_cm;
+        shared_->solo_distance[node_] = m;
+    }
+    int human_ahead() const {
+        if (!shared_) return INT32_MAX;
+        const int human = shared_->solo_distance[0], cpu = shared_->solo_distance[1];
+        return human == INT32_MIN || cpu == INT32_MIN ? INT32_MAX : human - cpu;
+    }
+    int human_across_cm() const { return shared_ ? shared_->human_across_cm.load() : 0; }
     int rival_gap() const {
         if (!shared_) return 0;
         const int a = shared_->solo_distance[0], b = shared_->solo_distance[1];
