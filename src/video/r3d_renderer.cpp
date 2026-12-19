@@ -380,8 +380,13 @@ bool R3DRenderer::init(VkPresenter& vk, float supersample, int msaa, int aniso, 
     li.bindingCount = 3;   // shadow map, world depth, the cars' light probes
     li.pBindings = fxb;
     vkCreateDescriptorSetLayout(dev_, &li, nullptr, &r3d_aux_layout_);
-    li.bindingCount = 4;   // bloom, exposure, diffusion, tight bloom
+    VkDescriptorSetLayoutBinding cfx[5];
+    for (uint32_t i = 0; i < 5; i++)
+        cfx[i] = {i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT};
+    li.bindingCount = 5;   // bloom, exposure, diffusion, tight bloom, world depth
+    li.pBindings = cfx;
     vkCreateDescriptorSetLayout(dev_, &li, nullptr, &compose_fx_layout_);
+    li.pBindings = fxb;
     // Bloom passes: one source image each
     li.bindingCount = 1;
     li.pBindings = cb;
@@ -394,7 +399,7 @@ bool R3DRenderer::init(VkPresenter& vk, float supersample, int msaa, int aniso, 
     vkCreateDescriptorSetLayout(dev_, &li, nullptr, &alpha_set_layout_);
 
     VkDescriptorPoolSize ps[4] = {
-        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 50 + texture_slots_ + Pack2D::MAX_SLOTS},
+        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 53 + texture_slots_ + Pack2D::MAX_SLOTS},
         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2},
         {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1},
         {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1},
@@ -827,6 +832,16 @@ void R3DRenderer::ensure_targets(uint32_t w, uint32_t h, uint32_t up_w, uint32_t
         img->barrier_aspect = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
     }
     depth_.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    for (VkDescriptorSet s : {compose_fx_set_, compose_fx_inner_set_, compose_fx_measure_set_}) {   // HEAT SHIMMER
+        VkDescriptorImageInfo info{nearest_, depth_resolved_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkWriteDescriptorSet dw{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        dw.dstSet = s;
+        dw.dstBinding = 4;
+        dw.descriptorCount = 1;
+        dw.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        dw.pImageInfo = &info;
+        vkUpdateDescriptorSets(dev_, 1, &dw, 0, nullptr);
+    }
     // The occlusion at half resolution (one pixel in four): ao_apply.frag
     // brings it back to full size along the depth edges. (Its colour: the
     // bounced light of the global illumination)
@@ -1829,7 +1844,7 @@ void R3DRenderer::record_world(const Frame& f) {
     bool ao_on = (ao_strength_ > 0 || rt_gi_) && scene_ &&
                  std::any_of(scene_->viewports.begin(), scene_->viewports.end(), [](const R3DViewport& v) { return v.world; });
     // Soft particles need the world's depth too, so they split it as well
-    bool split = ao_on || (soft_particles_ && scene_ &&
+    bool split = ao_on || (heat_ > 0 && scene_) || (soft_particles_ && scene_ &&
                            std::any_of(scene_->viewports.begin(), scene_->viewports.end(),
                                        [](const R3DViewport& v) { return v.world; }));
     ca.storeOp = msaa && !split ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
@@ -2036,6 +2051,9 @@ void R3DRenderer::record_world(const Frame& f) {
     vkCmdEndRendering(cmd);
     transition(cmd, color_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     transition(cmd, glow_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    // (the composition's set 1 holds it, drawn into this image or not)
+    if (depth_resolved_.layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+        transition(cmd, depth_resolved_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_ASPECT_DEPTH_BIT);
 }
 
 // Between the opaque and the translucent surfaces of the world: its depth
@@ -2237,7 +2255,7 @@ R3DRenderer::ComposePush R3DRenderer::compose_push(const Frame& f) const {
                    .sky = {0, 0, 0, sr2_between_screens() ? 4.0f : 0.0f},
                    .effects = {bloom_strength_, saturation_, gamma_, 0},
                    // w: the race HUD's splits, in 2-pixel steps, one per byte (top left, top right, bottom)
-                   .motion = {back_shift_, 0, 0,
+                   .motion = {back_shift_, desert_ ? heat_ : 0.0f, float(f.out_w) / float(f.full_w),
                               sr2_on ? float(sr2_split_[0] / 2 | (sr2_split_[1] / 2) << 8 | (sr2_split_[2] / 2) << 16)
                                      : 0.0f}};
     return pc;

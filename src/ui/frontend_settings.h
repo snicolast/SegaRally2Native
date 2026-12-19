@@ -40,6 +40,7 @@ struct FrontendSettings {
     // cones... appear from: 250, 200, 150 or 100 (the arcade's)
     int object_distance = 250;
     bool sharpen = true;   // contrast adaptive sharpening
+    bool heat_shimmer = false;   // the far ground of the desert courses wavers
     bool hd_hud = true;    // redrawn HUD and game screens (false: the ROM's own graphics)
     bool hd_liveries = true;   // the cars' redone paint, textures/*.png (false: the ROM's own textures)
     // The arcade's difficulty, in the game's own numbering (bits 19-21 of the

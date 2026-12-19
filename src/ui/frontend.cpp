@@ -138,7 +138,7 @@ const Frontend::OptionTab Frontend::OPTION_TABS[] = {
     {OPT_VSYNC, DISPLAY_TAB}, {OPT_SYNC_MONITOR, DISPLAY_TAB}, {OPT_MAXFPS, DISPLAY_TAB}, {OPT_BGFPS, DISPLAY_TAB}, {OPT_AA, DISPLAY_TAB},
     {OPT_SAT, DISPLAY_TAB, L"PICTURE"}, {OPT_GAMMA, DISPLAY_TAB}, {OPT_SHARPEN, DISPLAY_TAB},
     {OPT_SUN, LIGHTING_TAB, L"LIGHTING"}, {OPT_SHADOWS, LIGHTING_TAB}, {OPT_CAR_PROBES, LIGHTING_TAB}, {OPT_CAR_SHADOWS, LIGHTING_TAB}, {OPT_HDR, LIGHTING_TAB}, {OPT_AO, LIGHTING_TAB},
-    {OPT_BLOOM, LIGHTING_TAB}, {OPT_HAZE, LIGHTING_TAB},
+    {OPT_BLOOM, LIGHTING_TAB}, {OPT_HAZE, LIGHTING_TAB}, {OPT_HEAT, LIGHTING_TAB},
     {OPT_RT, LIGHTING_TAB, L"RAY TRACING"}, {OPT_REFLECT, LIGHTING_TAB}, {OPT_GI, LIGHTING_TAB},
     {OPT_OBJECTS, LIGHTING_TAB, L"WORLD"},
     {OPT_DUST, LIGHTING_TAB, L"ARCADE ART"}, {OPT_HUD, LIGHTING_TAB}, {OPT_LIVERIES, LIGHTING_TAB},
@@ -353,6 +353,8 @@ std::vector<Frontend::Item> Frontend::items() const {
                 {OPT_SAMPLES, L"SAMPLE QUALITY", settings.cubic_samples ? L"SMOOTH" : L"ORIGINAL",
                  L"Smooth interpolation of the instrument and voice samples, or the original chip's"},
                 {OPT_AA, L"ANTI-ALIASING", AA[std::clamp(settings.aa, 0, 7)], aa_hint},
+                {OPT_HEAT, L"HEAT SHIMMER", on_off(settings.heat_shimmer),
+                 L"Not in the original: the far ground of the desert courses wavers"},
                 {OPT_HAZE, L"DISTANCE HAZE", on_off(settings.haze),
                  L"Far scenery fades into the sky instead of appearing suddenly"},
                 {OPT_BLOOM, L"BLOOM", BLOOM_LEVELS[settings.bloom], L"Soft glow around the sun, lights and bright reflections"},
@@ -664,6 +666,7 @@ void Frontend::activate(const Item& it, int dir) {
         break;
     }
     case OPT_HAZE: settings.haze = !settings.haze; push(Action::SettingsChanged); break;
+    case OPT_HEAT: settings.heat_shimmer = !settings.heat_shimmer; push(Action::SettingsChanged); break;
     case OPT_BLOOM: settings.bloom = (settings.bloom + dir + 4) % 4; push(Action::SettingsChanged); break;
     // The two go together: traced AO is ambient occlusion done with rays, so
     // turning one on or off takes the other along (apart, SHADOWS + AO with the
@@ -1322,6 +1325,7 @@ bool Frontend::first_value(Id id) {
     case OPT_SAMPLES: s.cubic_samples = true; break;
     case OPT_AA: s.aa = AA_ORDER[0]; break;
     case OPT_HAZE: s.haze = true; break;
+    case OPT_HEAT: s.heat_shimmer = false; break;
     case OPT_BLOOM: s.bloom = 0; break;
     case OPT_AO: s.ao = true; break;
     case OPT_SUN: s.sun = true; break;

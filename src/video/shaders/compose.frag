@@ -22,6 +22,7 @@ layout(set = 0, binding = 9) uniform sampler2D sky_coords;   // backdrop replace
 layout(set = 1, binding = 2) uniform sampler2D diffusion;   // the picture behind the HUD, blurred (bloom.frag)
 layout(set = 1, binding = 1) uniform sampler2D exposure_log;   // 1x1: average log brightness of the 3D image, eased
 layout(set = 1, binding = 3) uniform sampler2D bloom_tight;   // the same glow, blurred only a little (halos)
+layout(set = 1, binding = 4) uniform sampler2D world_depth;   // the world's depth (HEAT SHIMMER)
 
 layout(push_constant) uniform Compose {
     vec2 scale;       // image size relative to the window
@@ -369,6 +370,32 @@ vec2 fxaa(vec2 p) {
     return p + (horz ? vec2(0.0, shift * across) : vec2(shift * across, 0.0));
 }
 
+float heat_hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float heat_noise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(heat_hash(i), heat_hash(i + vec2(1.0, 0.0)), f.x), mix(heat_hash(i + vec2(0.0, 1.0)), heat_hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
+// HEAT SHIMMER (not in the original): the far ground of the desert courses,
+// and what stands on it, wavers, a little more the farther it is
+vec2 heat_shimmer(vec2 p) {
+    if (atm.view.x == 0.0) return p;
+    float d = textureLod(world_depth, p * pc.motion.z, 0.0).r;   // (z: the drawn part)
+    if (d <= 0.0) return p;
+    float far = smoothstep(40.0, 200.0, 1e-3 / d);
+    // Only low over the horizon: the sky's clouds stay still
+    vec2 ndc = p * 2.0 - 1.0;
+    vec3 dir = normalize(vec3((ndc.x + atm.view.z) / atm.view.x, (ndc.y + atm.view.w) / atm.view.y, -1.0));
+    far *= 1.0 - smoothstep(0.02, 0.09, dot(dir, normalize(atm.axes[1].xyz)));
+    if (far <= 0.0) return p;
+    float t = atm.camera.w;   // game time (seconds)
+    float n1 = heat_noise(vec2(p.x * 45.0, p.y * 80.0 - t * 1.6));
+    float n2 = heat_noise(vec2(p.x * 120.0 + t * 0.8, p.y * 210.0 - t * 2.4));
+    vec2 size = pc.window * pc.scale;
+    return p + vec2(n1 - 0.5, n2 - 0.5) * vec2(0.004 * size.y / size.x, 0.0025) * far * pc.motion.y;
+}
+
 void main() {
     if (pc.sky.w > 3.5) {   // nothing to show (R3DRenderer::sr2_between_screens)
         color = vec4(0.0, 0.0, 0.0, 1.0);
@@ -392,6 +419,7 @@ void main() {
     if (p.x >= 0.0 && p.y >= 0.0 && p.x <= 1.0 && p.y <= 1.0) {
         // FXAA: the 3D image (and its alpha, premultiplied alike) sampled across the edges
         vec2 pf = pc.sharpen.y > 0.5 ? fxaa(p) : p;
+        if (pc.motion.y > 0.0 && pc.sky.y == 0.0 && pc.sky.w < 0.5) pf = heat_shimmer(pf);
         vec4 s = texture(scene3d, pf);
         // With DLAA the alpha comes from its own anti-aliasing pass, steady
         // from frame to frame like the colour

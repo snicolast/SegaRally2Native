@@ -380,6 +380,7 @@ static void apply_picture_options(R3DRenderer& renderer, const Options& o) {
     renderer.set_global_illumination(o.gi);
     r3d_set_sr2_dust(o.dust);
     renderer.set_sharpen(o.sharpen ? 0.5f : 0.0f);
+    renderer.set_heat_shimmer(o.heat_shimmer);
 }
 
 // ---- The curtain over a restart ----
@@ -1948,6 +1949,8 @@ int main(int argc, char** argv) {
             g_opt.dust = s.dust;
             g_opt.object_distance = s.object_distance;   // the game thread's next frame (game_hooks.cpp)
             g_opt.sharpen = s.sharpen;
+            g_opt.heat_shimmer = s.heat_shimmer;
+            renderer.set_heat_shimmer(s.heat_shimmer);
             if (g_opt.classic_hud != !s.hd_hud) {
                 g_opt.classic_hud = !s.hd_hud;
                 shown = ~0ull;   // compose the 2D layer again even while the game stands still
@@ -2599,6 +2602,10 @@ int main(int argc, char** argv) {
             scene_seconds += qpc_seconds() - scene_from;
             built = next_state;
             renderer.set_scene(scene);
+            {   // the desert courses (HEAT SHIMMER): the round is the course id + 6 x the kind
+                const uint32_t round = rd32(game_ram::G_ROUND);
+                renderer.set_desert(round % 6 == 0 || round % 6 == 3);
+            }
             // Debugging aid: LW_SPOTLOG=path writes the world viewport's spotlight every game frame
             static FILE* spot_log = getenv("LW_SPOTLOG") ? fopen(getenv("LW_SPOTLOG"), "w") : nullptr;
             if (spot_log) {

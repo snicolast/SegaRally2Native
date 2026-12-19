@@ -77,6 +77,7 @@ void FrontendSettings::load(const char* path, const char* section) {
         else if (k == "dust") dust = v != "original" && v != "0";
         else if (k == "object_distance") object_distance = std::clamp((atoi(value) + 25) / 50 * 50, 100, 250);
         else if (k == "sharpen") sharpen = on;
+        else if (k == "heat_shimmer") heat_shimmer = on;
         else if (k == "hd_hud" || k == "hd_text") hd_hud = on;
         else if (k == "hd_liveries") hd_liveries = on;
         else if (k == "difficulty") {
@@ -112,11 +113,11 @@ std::string FrontendSettings::text(bool section) const {
     static const char* const BLOOM[4] = {"off", "low", "medium", "high"};   // also the vibration levels
     static const char* const SPEAKERS[3] = {"stereo", "surround", "headphones"};
     static const char* const RT_MODES[3] = {"off", "shadows", "ao"};
-    snprintf(buf, sizeof(buf), "fullscreen = %d\nvolume = %d\nmusic = %d\naa = %s\nhaze = %d\nbloom = %s\nao = %d\nsun = %d\nshadows = %d\nsoft_particles = %d\nhdr = %d\nsharpen = %d\nhd_hud = %d\n"
+    snprintf(buf, sizeof(buf), "fullscreen = %d\nvolume = %d\nmusic = %d\naa = %s\nhaze = %d\nbloom = %s\nao = %d\nsun = %d\nshadows = %d\nsoft_particles = %d\nhdr = %d\nsharpen = %d\nheat_shimmer = %d\nhd_hud = %d\n"
                "saturation = %d\ngamma = %.2f\nmotion = %s\nspeakers = %s\nrear_boost = %d\nsample_interpolation = %s\n"
                "vibration = %s\nray_tracing = %s\n"
                "splash_screens = %d\nmenu_music = %d\n",
-            display_mode != 0, volume, music, AA[std::clamp(aa, 0, 7)], haze, BLOOM[bloom], ao, sun, shadows, soft, hdr, sharpen, hd_hud, saturation,
+            display_mode != 0, volume, music, AA[std::clamp(aa, 0, 7)], haze, BLOOM[bloom], ao, sun, shadows, soft, hdr, sharpen, heat_shimmer, hd_hud, saturation,
             gamma / 100.0, smooth ? "smooth" : "original", SPEAKERS[speakers], rear_boost, cubic_samples ? "cubic" : "linear",
             BLOOM[vibration], RT_MODES[ray_tracing],
             splash, menu_music);
@@ -178,7 +179,7 @@ void FrontendSettings::arcade_base() {
     gi = 0;
     dust = false;
     object_distance = 100;                // the spectators appear 100 m ahead, as on the cabinet
-    sun = shadows = hdr = ao = haze = soft = sharpen = false;
+    sun = shadows = hdr = ao = haze = soft = sharpen = heat_shimmer = false;
     car_probes = car_shadows = false;     // the cars lit as the game lights them, shade or not
     bloom = 0;
     saturation = gamma = 100;

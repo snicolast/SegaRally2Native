@@ -128,6 +128,9 @@ public:
     std::string worst_gpu_frame();
     // Contrast adaptive sharpening of the 3D image: 0 = off, 1 = strongest
     void set_sharpen(float amount) { sharpen_ = amount; }
+    // HEAT SHIMMER (not in the original): the far ground wavers, on the desert courses
+    void set_heat_shimmer(bool on) { heat_ = on ? 1.0f : 0.0f; }
+    void set_desert(bool desert) { desert_ = desert; }
     // FXAA over the finished 3D image (compose.frag): cheap edge smoothing for cards without DLAA
     void set_fxaa(bool on) { fxaa_ = on; }
     bool fxaa() const { return fxaa_ && !dlaa_.ready(); }
@@ -252,6 +255,8 @@ private:
     bool sun_ = false;
     bool reflections_ = true;
     float sharpen_ = 0;
+    float heat_ = 0;
+    bool desert_ = false;
     bool fxaa_ = false;
     Image shadow_map_;                 // depth seen from the sun
     float shadow_strength_ = 0;
