@@ -19,6 +19,7 @@
 #include "r3d_raytrace.h"
 #include "r3d_scene.h"
 #include "pack2d.h"
+#include "shadow_samples.h"
 #include "sky_pack.h"
 #include "text_hd.h"
 #include "texture_pack.h"
@@ -155,6 +156,7 @@ public:
     bool fxaa() const { return fxaa_ && !dlaa_.ready(); }
     // Sun shadows (not in the original): the game world casts shadows along
     // the game's own light direction; 0 = off, 1 = default strength
+    void set_adaptive_shadows(bool on) { adaptive_shadows_ = on; }
     void set_shadows(float strength) { shadow_strength_ = strength; }
     // Ray tracing (not in the original): 1 = the sun shadows are traced
     // through the game world instead of read from a shadow map, 2 = the
@@ -281,6 +283,8 @@ private:
     float sharpen_ = 0;
     bool fxaa_ = false;
     Image shadow_map_;                 // depth seen from the sun
+    bool adaptive_shadows_ = false;
+    ShadowSamples shadow_samples_;
     float shadow_strength_ = 0;
     float shadow_matrix_[16] = {};     // view space -> shadow map, this frame
     float shadow_up_[3] = {}, shadow_height_ = 0;   // world up in view space, camera height above the ground

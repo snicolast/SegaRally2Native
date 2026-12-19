@@ -1010,6 +1010,7 @@ int main(int argc, char** argv) {
     boot_log("livery list");
 
     R3DRenderer renderer;
+    renderer.set_adaptive_shadows(g_opt.player && g_opt.replay.empty());
     if (!renderer.init(presenter, g_opt.supersample, g_opt.msaa, g_opt.aniso, g_opt.dlaa, g_opt.dlss, g_opt.dlss_model)) {
         fprintf(stderr, "Could not start the 3D renderer\n");
         MessageBoxA(nullptr,

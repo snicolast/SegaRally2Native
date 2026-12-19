@@ -1390,7 +1390,8 @@ void R3DRenderer::update_atmosphere(const ScreenLayout& lay, uint32_t target_w, 
                 // edges grainy, 16 grade them smoothly
                 u.rt[1] = 0.016f;
                 static const bool probe_alone = getenv("SR2_SHADOW_FOUR") != nullptr;   // debugging aid: every pixel its own four rim rays
-                static const float sun_rays = getenv("SR2_SHADOW_RAYS") ? float(atoi(getenv("SR2_SHADOW_RAYS"))) : 24.0f;   // debugging aid
+                static const int forced_rays = getenv("SR2_SHADOW_RAYS") ? atoi(getenv("SR2_SHADOW_RAYS")) : -1;
+                const float sun_rays = float(forced_rays >= 0 ? forced_rays : shadow_samples_.rays);
                 // (.5: debugging; .25: the rays inside the disc every pixel's own. Shared
                 // across blocks of 2x2 pixels, they need DLAA to tell the pixels apart again)
                 static const bool disc_shared = !getenv("SR2_SHADOW_DISC_ALONE");   // debugging aid
@@ -2647,6 +2648,8 @@ void R3DRenderer::gpu_time_report(uint32_t out_w, uint32_t out_h) {
     auto ms = [&](uint32_t from, uint32_t to) { return double(t[to] - t[from]) * timestamp_period_ * 1e-6; };
     double total = ms(GPU_START, GPU_COMPOSE);
     update_dynamic_scale(total);
+    const bool adapt = adaptive_shadows_ && rt_frame_ && shadow_strength_ > 0.0f && !dlaa_.ready();
+    shadow_samples_.update(total, adapt ? gpu_budget_ms_ : 0.0f);
     if (total > gpu_worst_ms_ && total < 1000.0) {
         char text[320];
         snprintf(text, sizeof(text),
