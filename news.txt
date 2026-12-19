@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[61] 20 December 2026
+- New: PHOTO MODE in a race, PC EDITION only (F8, the right stick's click or the pause menu). Move the camera freely and save a picture in photos\. Thanks to norpius!
+
 [60] 16 December 2026
 - New, experimental: PLAY > 2 PLAYERS, split-screen versus on one PC (the arcade's link race, half of the screen each). Player 1 on the keyboard or a pad, player 2 on a pad.
 - Wide screens: rival cars should no longer pop in at the sides, and OBJECT DISTANCE now also keeps their detailed models further away.
