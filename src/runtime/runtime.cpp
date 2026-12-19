@@ -1508,7 +1508,8 @@ static void solo_driver_frame() {
     const int gate = rd32(car + 0x48) & 255;
     g_link.set_distance(rd32(G_CAR_STATUS) == 1 ? driver.distance(int32_t(rd32(G_PROGRESS)), gate, pos) : INT32_MIN);
     if (!bot) return;
-    const auto controls = driver.drive(gate, pos, heading, speed);
+    const vs::Point velocity{float(f2d(rd32(car + 0x0C))), float(f2d(rd32(car + 0x14)))};
+    const auto controls = driver.drive(gate, pos, heading, speed, velocity);
     in.steer = controls.wheel;
     in.accel = controls.gas;
     in.brake = controls.brake;

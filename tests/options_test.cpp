@@ -82,6 +82,13 @@ static void local_vs() {
     CHECK(straight.gas == 255 && straight.wheel == 128 && straight.brake == 0);
     CHECK(driver.drive(30, {0, 150}, 0, 75).brake > 0);
     CHECK(driver.drive(30, {4, 150}, 0, 15).wheel < 128);
+    // Sliding to the right while pointing straight requires a left correction.
+    driver.reset();
+    CHECK(driver.drive(30, {0, 150}, 0, 40, {.25f, .6f}).wheel < 128);
+    driver.reset();
+    CHECK(driver.drive(30, {0, 150}, 0, 40, {0, .6f}).wheel == 128);
+    CHECK(driver.drive(30, {0, 150}, 0, 40, {-.25f, .6f}).wheel > 128);
+    CHECK(driver.drive(30, {0, 150}, 0, 40, {0, -.6f}).wheel == 128);
     const int at100 = driver.distance(20, 20, {0, 100});
     CHECK(driver.distance(30, 30, {0, 152}) - at100 == 52);
     CHECK(driver.distance(30, 30, {6, 152}) - at100 == 52);
@@ -89,6 +96,7 @@ static void local_vs() {
     vs::Driver easy(0), hard(2);
     CHECK(easy.load(3, fixed, bank) && hard.load(3, fixed, bank));
     CHECK(!easy.drive(30, {0, 150}, 0, 50).gas && driver.drive(30, {0, 150}, 0, 50).gas);
+    CHECK(driver.drive(30, {0, 150}, 0, 54).gas);
     CHECK(!driver.drive(30, {0, 150}, 0, 60).gas && hard.drive(30, {0, 150}, 0, 60).gas);
 }
 

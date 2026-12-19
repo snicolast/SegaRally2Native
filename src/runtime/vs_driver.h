@@ -21,7 +21,7 @@ struct Controls { int wheel = 128, gas = 0, brake = 0; };
 
 class Driver {
     Point road[256]{};
-    float wheel = 0;
+    float wheel = 0, drift = 0;
     int course = -1;
     static uint32_t word(const std::vector<uint8_t>& b, size_t i) {
         return uint32_t(b[i]) << 24 | uint32_t(b[i+1]) << 16 | uint32_t(b[i+2]) << 8 | b[i+3];
@@ -30,7 +30,7 @@ class Driver {
     int level;
 public:
     explicit Driver(int difficulty = 1) : level(std::clamp(difficulty, 0, 2)) {}
-    void reset() { wheel = 0; }
+    void reset() { wheel = drift = 0; }
 
     // Unwrap the local gate against the game's total progress so the gap
     // remains continuous over the finish line and on laps with a rolling start.
@@ -68,24 +68,27 @@ public:
         if (id == 4)
             for (int i = 123; i < 130; ++i)
                 road[i] = road[122] + (road[130] - road[122]) * ((i - 122) / 8.f);
-        // On Desert the centres zigzag at changes of width. Round off the
-        // line, keeping the target within three metres of the original gate.
+        // Smooth the Desert gate centres without overshooting local bends.
+        // Always use the previous pass, including across the finish line.
         if (id == 3) {
             Point raw[256];
-            std::memcpy(raw, road, sizeof road);
-            for (int i = 0; i < 256; ++i) {
-                const auto shift = (raw[(i+1)&255] + raw[(i+255)&255]) * .5f - raw[i];
-                road[i] = raw[i] + shift * std::min(2.4f, 3.f / std::max(.01f, shift.length()));
+            for (int pass = 0; pass < 4; ++pass) {
+                std::memcpy(raw, road, sizeof road);
+                for (int i = 0; i < 256; ++i) {
+                    // Never bridge a discontinuity in the gate data.
+                    const Point mid = (raw[(i+255)&255] + raw[(i+1)&255]) * .5f;
+                    if ((mid - raw[i]).length() < 10.f) road[i] = (raw[i] + mid) * .5f;
+                }
             }
         }
         for (int i = 0; i < 256; ++i)
             metres[i+1] = metres[i] + (road[(i+1)&255] - road[i]).length();
         course = id;
-        wheel = 0;
+        reset();
         return true;
     }
 
-    Controls drive(int gate, Point car, float yaw, float speed) {
+    Controls drive(int gate, Point car, float yaw, float speed, Point velocity = {}) {
         if (course < 0 || !std::isfinite(speed) || !std::isfinite(yaw)) return {};
         // Project onto a nearby segment, so a hairpin never jumps to the return lane.
         float best = 1e9f;
@@ -117,12 +120,23 @@ public:
         Point target = ahead(look) - car;
         float angle = std::atan2(target.x, target.z) - yaw;
         angle = std::atan2(std::sin(angle), std::cos(angle));
+        // On loose dirt the car points into the bend while still sliding
+        // outwards. Steer partly by travel direction. Ignore spins and resets.
+        if (desert) {
+            if (speed >= 15.f && velocity.dot(velocity) > .0001f) {
+                float slip = std::atan2(velocity.x, velocity.z) - yaw;
+                slip = std::atan2(std::sin(slip), std::cos(slip));
+                if (std::abs(slip) <= 1.1f) drift += .15f * (slip - drift);
+                else drift = 0;
+            } else drift = 0;
+            angle -= (level == 2 ? .70f : .65f) * drift;
+        }
         float desired = std::clamp(angle * steer, -1.f, 1.f);
         wheel += std::clamp(desired-wheel, -steerRate, steerRate);
         // These are pedal targets in m/s. No changes to engine power, grip or time.
         static constexpr float speedCap[] = {45.f, 52.f, 72.f};
-        static constexpr float lateral[] = {17.f, 20.f, 25.f};
-        float limit = speedCap[level];
+        static constexpr float lateral[] = {17.f, 23.f, 29.f};
+        float limit = desert && level == 1 ? 56.f : speedCap[level];
         const float grip = desert ? lateral[level] : (course == 5 ? 20.f : course == 4 ? 23.f : 28.f) * (.8f + .1f * level);
         const float stopping = desert ? 52.f : 32.f;
         Point a = origin, b = ahead(16);
