@@ -1,6 +1,6 @@
 #pragma once
 
-// Traced sun penumbra in linked views without temporal AA. The shader
+// Traced sun penumbra in live views without temporal AA. The shader
 // always checks the four rim rays and traces the interior in groups of four.
 // Drop a level only under sustained GPU load. Allow ample headroom and a
 // longer recovery before spending more rays to avoid flickering between levels.
