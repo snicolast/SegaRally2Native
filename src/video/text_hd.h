@@ -51,7 +51,7 @@ public:
     std::vector<Group> groups;
     std::vector<Group> groups8;   // 8 bpp blocks, by the hashes of their cells (glyphs.txt "G8")
 
-    bool init(const std::string& dir);
+    bool init(const std::string& dir, bool versus = false);
     bool empty() const { return count_ == 0 && groups.empty() && groups8.empty(); }
     // Glyph for a 4 bpp pattern, if its pixels in `vram` are the expected ones
     const Glyph* find(uint32_t pattern, const uint8_t* vram) const;
@@ -62,6 +62,7 @@ public:
         return fnv1a_bytes(vram + pattern * 32, 32) == hash;
     }
 
+    int vs_slot = -1;   // first full-colour tile of the VS sheet, or absent
     int atlas_w = 0, atlas_h = 0;
     std::vector<uint8_t> atlas_rgba;
 

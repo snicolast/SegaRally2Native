@@ -285,6 +285,7 @@ add_executable(SegaRally2 WIN32
 # path) the rc.exe of older Windows SDKs (10.0.19041) stops with "fatal error
 # RC1107: invalid usage" (issue #9)
 add_library(SegaRally2_res OBJECT res/app.rc)
+set_property(SOURCE res/app.rc APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/res/vs_hud.png")
 target_sources(SegaRally2 PRIVATE $<TARGET_OBJECTS:SegaRally2_res>)
 # hub.toml (NicoLauncher) asks for the game right where it is played from, so
 # there is no second copy of it in the build folder. build.bat copies it.

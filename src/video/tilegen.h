@@ -23,6 +23,8 @@ constexpr uint32_t TILEGEN_BASE = 0xF1000000, TILEGEN_SIZE = 0x190000;
 
 class TileGen {
 public:
+    // F9 captures don't save the number of linked cabinets.
+    static int vs_grid_size(const uint8_t* vram);
     // Images compose() fills from the frame's layers (BGRA pixels, 0xAARRGGBB,
     // alpha 0 = empty). back and front are required; the rest are optional
     // (nullptr = not wanted) and cost time only when asked for.
@@ -55,6 +57,7 @@ public:
         // image on screen (-1: none) and where its picture is at screen
         // column 0 (x, y in its 512x512 picture), to follow its scroll
         int32_t* back_rows = nullptr;
+        bool hide_mirror = false;   // linked race HUD, including classic graphics
     };
     // vram: copy of 0xF1000000..0xF118FFFF as written by the game.
     // text (optional): the high-resolution text to recognise (needs out.text_cells).

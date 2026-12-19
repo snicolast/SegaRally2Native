@@ -125,7 +125,7 @@ struct R3DScene {
     bool backs_packed = false;   // pack_backs has run on them (PHOTO MODE)
     uint64_t frame = 0;
     size_t polygons = 0;
-    bool rival_visible = false;   // VS: another car in view or in the mirror
+    bool rival_visible = false;   // VS: another car in the forward view
     size_t moving = 0;   // vertices whose position changed since the previous frame
     // Viewport v's projection at t (smooth motion), its lens blended from the
     // previous frame's to now's. A camera that zooms every frame (the
@@ -140,6 +140,7 @@ struct R3DScene {
 
 class R3DSceneBuilder {
 public:
+    void set_hide_mirror(bool hide) { hide_mirror_ = hide; }
     void set_multi_view(bool on) { multi_view_ = on; }
     void set_linked_motion(bool smooth) { smooth_linked_ = smooth; }
     void set_vrom(const uint8_t* data, size_t size) {
@@ -355,7 +356,7 @@ private:
         bool kerb = false;               // a step under the car is being waited out
     };
     std::unordered_map<uint32_t, CarLift> car_lifts_;
-    bool multi_view_ = false;
+    bool multi_view_ = false, hide_mirror_ = false;
     std::atomic<bool> smooth_linked_{false};
     struct RivalMotion {
         uint64_t frame = ~0ull;

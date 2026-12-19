@@ -12,13 +12,25 @@ namespace {
 uint64_t pattern_hash(const uint8_t* p) { return fnv1a_bytes(p, 32); }
 }  // namespace
 
-bool TextHD::init(const std::string& dir) {
+bool TextHD::init(const std::string& dir, bool versus) {
     FILE* f = fopen((dir + "/glyphs.txt").c_str(), "r");
     if (!f) return false;
     if (!png_load(dir + "/atlas.png", atlas_w, atlas_h, atlas_rgba)) {
         fprintf(stderr, "[text] could not read %s/atlas.png\n", dir.c_str());
         fclose(f);
         return false;
+    }
+    // Append the VS extension to a compatible HD atlas. The classic HUD
+    // never uses this atlas and older packs need no installation changes.
+    vs_slot = -1;
+    if (versus && atlas_w == ATLAS_COLS * 80 && atlas_h % 80 == 0) {
+        int w = 0, h = 0;
+        std::vector<uint8_t> extra;
+        if (png_resource(2, w, h, extra) && w == atlas_w && h == 9 * 80 && atlas_h + h <= 8192) {
+            vs_slot = atlas_h / 80 * ATLAS_COLS;
+            atlas_h += h;
+            atlas_rgba.insert(atlas_rgba.end(), extra.begin(), extra.end());
+        }
     }
     glyphs_.assign(0x8000, Glyph{});
     char line[256];

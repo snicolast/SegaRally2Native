@@ -15,6 +15,7 @@ struct RgbaImage {
 };
 
 bool png_load(const std::string& path, int& w, int& h, std::vector<uint8_t>& rgba);
+bool png_resource(int id, int& w, int& h, std::vector<uint8_t>& rgba);
 bool png_save(const std::string& path, int w, int h, const uint8_t* rgba);
 
 // Names (without the directory) of the files in dir that match pattern ("*.png")

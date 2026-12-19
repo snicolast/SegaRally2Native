@@ -1054,8 +1054,10 @@ int main(int argc, char** argv) {
     if (g_opt.replay.empty() && !(getenv("SR2_SCENE_BENCH") && *getenv("SR2_SCENE_BENCH"))) texture_pack()->load_in_background();
     boot_log("livery list");
 
-    const bool multi_view = g_opt.player && g_opt.vs_players >= 3;
+    const int replay_grid = g_opt.replay.empty() ? 0 : TileGen::vs_grid_size(g_video_vram.data());
+    const bool multi_view = (g_opt.player && g_opt.vs_players >= 3) || replay_grid >= 3;
     R3DRenderer renderer;
+    renderer.set_linked_view(g_opt.player || replay_grid);
     renderer.set_multi_view(multi_view);
     if (!renderer.init(presenter, g_opt.supersample, g_opt.msaa, g_opt.aniso, g_opt.dlaa, g_opt.dlss, g_opt.dlss_model)) {
         fprintf(stderr, "Could not start the 3D renderer\n");
@@ -1099,6 +1101,9 @@ int main(int argc, char** argv) {
     }
     R3DSceneBuilder builder;
     builder.set_multi_view(multi_view);
+    // F9 files carry the arcade video data but not the linked player number.
+    const bool hide_mirror = g_opt.player || !g_opt.replay.empty();
+    builder.set_hide_mirror(hide_mirror);
     builder.set_linked_motion(g_opt.interp);
     builder.set_remove_letterbox(!g_opt.letterbox);
     pack.set_max_slots(renderer.texture_slots());
@@ -1135,7 +1140,7 @@ int main(int argc, char** argv) {
     std::vector<int32_t> back_rows(SCREEN_H * 3), back_rows_prev(SCREEN_H * 3, -1);
     uint64_t back_rows_frame = ~0ull, shift_from = ~0ull, shift_to = ~0ull, built_from = ~0ull;
     TextHD text;   // menus, captions and score drawn from vector fonts
-    if ((g_opt.menu || !g_opt.classic_hud) && text.init("textures/text")) renderer.set_text_atlas(text);
+    if ((g_opt.menu || !g_opt.classic_hud) && text.init("textures/text", g_opt.player || replay_grid)) renderer.set_text_atlas(text);
     boot_log("texture packs, HD text");
     presenter.pump_loading();
     std::atomic<bool> capture_2d{false};   // F12 / --shot: the next 2D composition is saved
@@ -1429,7 +1434,8 @@ int main(int argc, char** argv) {
                           .back_under = raw_back ? back_under.data() : nullptr,
                           .text_cells = out.text_cells.data(),
                           .sky_coords = sky_on ? out.sky_coords.data() : nullptr,
-                          .back_rows = back_rows.data()},
+                          .back_rows = back_rows.data(),
+                          .hide_mirror = hide_mirror},
                          hd_text, sky_on ? &sky : nullptr);
         // How far each row of the back layers scrolled since the previous
         // 2D frame composed, for drawing them in between (renderer.set_back_shift)

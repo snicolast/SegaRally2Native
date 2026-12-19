@@ -42,6 +42,24 @@ inline void layer_position(const uint8_t* vram, int layer, int x, int y, uint32_
     py = (y + ys) & 511;
 }
 
+uint16_t tile_a(const uint8_t* vram, int x, int y) {
+    uint32_t pair = le32(vram + NAME_TABLES + (y * 32 + x / 2) * 4);
+    return uint16_t(x & 1 ? pair : pair >> 16);
+}
+
+uint64_t tile_hash_a(const uint8_t* vram, int x, int y) {
+    return fnv1a_bytes(vram + ((tile_a(vram, x, y) & 0x3fff) * 64) % LINE_SCROLL, 64);
+}
+
+int vs_count(uint64_t digit) {
+    switch (digit) {
+    case 0x1c0ad71da4fa2a60ull: return 2;
+    case 0x6d85db1be17f827dull: return 3;
+    case 0x0ef290c15b4fcc0cull: return 4;
+    default: return 0;
+    }
+}
+
 // Pixel (px, py) of a layer's picture, 0 if transparent/empty
 uint32_t plane_pixel(const uint8_t* vram, int layer, int px, int py, bool four_bpp, const int* offset) {
     uint32_t pair = le32(vram + NAME_TABLES + 0x2000 * layer + ((py / 8) * 32 + px / 16) * 4);
@@ -238,8 +256,55 @@ void find_text(const uint8_t* vram, const TextHD& text, const uint32_t* scroll, 
             }
         }
     }
+
+    // Linked race scoreboard. The course changes the tile numbers and
+    // palette banks, so identify the artwork by its pixels. Leave names,
+    // blinking rows and other screens to the game unless recognised.
+    auto hash_at = [&](int x, int y) { return seen8[y * CX + x].hash; };
+    if (text.vs_slot < 0 || hash_at(48, 9) != 0xa45b332edefdb143ull ||
+        hash_at(56, 10) != 0x09b47b8a3b3b71deull || hash_at(48, 11) != 0xd21590dc9a622953ull)
+        return;
+    const int count = vs_count(hash_at(57, 6));
+    if (!count) return;
+    // Offsets in tools/make_vs_hud.py. The last byte marks RGBA slots.
+    auto draw = [&](int x, int y, int w, int h, int start) {
+        const int8_t layer = seen8[y * CX + x].layer;
+        if (layer < 0) return;
+        for (int k = 0; k < w * h; ++k) {
+            int i = (y + k / w) * CX + x + k % w;
+            int slot = text.vs_slot + start + k;
+            text_layer[i] = layer;
+            cells[i * TextHD::CELL_TEXELS] = 0xff0000ffu | uint32_t(slot & 255) << 16 | uint32_t(slot >> 8) << 8;
+        }
+    };
+    if (hash_at(55, 4) == 0x22610e31f5af4a3full)
+        draw(55, 4, 5, 5, (count - 2) * 25);
+    draw(48, 9, 9, 2, 75);   // RANKING
+    for (int row = 0; row < count; ++row) {
+        int y = 11 + row * 2;
+        draw(48, y, 3, 2, 93 + row * 6);
+        if (hash_at(51, y) == 0xd4bfbdb97b5ad3afull && hash_at(56, y + 1) == 0xfd289bcf6b306431ull) {
+            draw(51, y, 6, 2, 117);   // CPU follows the current order
+        } else {
+            for (int x = 51; x < 57; x += 2) {
+                if (hash_at(x, y + 1) == 0x78ae4d6c2ac901c9ull && hash_at(x + 1, y + 1) == 0x87d896459165f007ull)
+                    draw(x, y + 1, 2, 1, 129);   // local player
+                if (hash_at(x, y + 1) == 0x5d7bbd740a173925ull && hash_at(x + 1, y + 1) == 0x47a1368bde8d9431ull)
+                    draw(x, y + 1, 2, 1, 131);
+            }
+        }
+    }
+    // The bottom edge shares a one-pixel corner with a different glyph.
+    // The HD badges already include their own border.
+    int bottom = 11 + 2 * count;
+    if (hash_at(48, bottom) == 0x6a047d9a2bf43cadull && hash_at(49, bottom) == 0x6a047d9a2bf43cadull)
+        draw(48, bottom, 3, 1, 133);
 }
 }  // namespace
+
+int TileGen::vs_grid_size(const uint8_t* vram) {
+    return tile_hash_a(vram, 48, 9) == 0xa45b332edefdb143ull ? vs_count(tile_hash_a(vram, 57, 6)) : 0;
+}
 
 void TileGen::front_offset(const uint8_t* vram, int out[3]) {
     uint32_t o = le32(vram + REGS + 0x40);
@@ -312,6 +377,15 @@ void TileGen::compose(const uint8_t* vram, const Output& out, const TextHD* text
     uint32_t scroll[4];
     for (int l = 0; l < 4; l++) scroll[l] = le32(regs + 0x60 + 4 * l);
 
+    // The VS mirror surround is on layer A. Check the corner tiles so
+    // ordinary HUDs and menus are untouched, then omit just those tiles
+    // while decoding. The layers behind the frame remain visible.
+    const auto frame_tile = [&](int x, int y) { return tile_hash_a(vram, x, y); };
+    const bool mirror = out.hide_mirror && scroll[0] == 0x80000000u && (format & 0x1100) == 0x100 &&
+                        frame_tile(17, 6) == 0x19b79331f0c74b94ull && frame_tile(44, 6) == 0x93a595bacf0ec8fcull &&
+                        frame_tile(17, 10) == 0x95099d259e91f2f2ull && frame_tile(44, 10) == 0xf80209a51f182225ull;
+    const uint16_t frame_bank = tile_a(vram, 17, 6) & 0x7f00;
+
     // A background is only extended beyond the screen if it is a wrapping
     // panorama. Framed pictures (the intro's cloud backdrop) leave the 16
     // off-screen columns of the 512-pixel map black or empty, and repeating
@@ -381,6 +455,10 @@ void TileGen::compose(const uint8_t* vram, const Output& out, const TextHD* text
                 decoded[layer] = true;
                 layer_position(vram, layer, 0, y, scroll[layer], row_xs[layer], row_py[layer]);
                 decode_row(vram, layer, row_py[layer], format & (1u << (12 + layer)), rows[layer]);
+                if (mirror && layer == 0 && y >= 48 && y < 88)
+                    for (int x = 17; x <= 44; ++x)
+                        if ((tile_a(vram, x, y / 8) & 0x7f00) == frame_bank)
+                            std::fill_n(rows[0] + x * 8, 8, frame_bank);   // transparent
             }
         };
         // Colour of a layer at screen column x (0 if transparent) with offset

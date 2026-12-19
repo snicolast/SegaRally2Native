@@ -320,18 +320,16 @@ void R3DSceneBuilder::build_front(const R3DFrameState& state, R3DScene& out, Par
 void R3DSceneBuilder::linked_cars(R3DScene& out, bool smooth) {
     for (const auto& v : out.viewports) {
         if (v.opaque_count < 300 || v.build_index >= viewport_instances_.size()) continue;
-        const bool mirror = v.w < 300 && v.h < 65;
-        if (!mirror && (v.world || v.w < 495)) continue;
+        if (v.world || v.w < 495) continue;
         auto& list = viewport_instances_[v.build_index];
-        if (!mirror && list.size() > 80) continue;
+        if (list.size() > 80) continue;
         const R3DInstance* body = nullptr;
         for (const auto& in : list) {
             if (in.polygons < 200 || in.opaque[1] <= in.opaque[0] || in.origin[2] >= -1.f) continue;
             if (body && in.polygons <= body->polygons) continue;
             const auto first = v.opaque_first + in.opaque[0], end = v.opaque_first + in.opaque[1];
             if (end > out.vertices.size()) continue;
-            if (v.world && !(out.vertices[first].flags & R3D_ACTOR)) continue;
-            if (!mirror && (out.vertices[first].flags & R3D_CAR)) continue;
+            if (out.vertices[first].flags & R3D_CAR) continue;
             for (auto i = first; i < end; i += 3)
                 if (out.vertices[i].flags & R3D_SPECULAR) { body = &in; break; }
         }
@@ -339,10 +337,8 @@ void R3DSceneBuilder::linked_cars(R3DScene& out, bool smooth) {
         const auto* p = body->origin;
         const bool visible = std::abs(v.proj[0]*p[0] + v.proj[8]*p[2]) <= -p[2] + 1.5f &&
                              std::abs(v.proj[5]*p[1] + v.proj[9]*p[2]) <= -p[2] + 1.f;
-        // The mirror retains a car model long after it is too small to see.
-        // It shares its viewport with the scenery. Never move that viewport.
-        out.rival_visible |= visible && -p[2] < (mirror ? 70.f : 160.f);
-        if (mirror || !smooth) continue;
+        out.rival_visible |= visible && -p[2] < 160.f;
+        if (!smooth) continue;
         auto& m = rival_motion_[v.node];
         float shift[3]{};
         const bool consecutive = m.model == body->model && out.frame == m.frame + 1;
@@ -1801,13 +1797,13 @@ void R3DSceneBuilder::viewport(uint32_t addr, int depth) {
         v.h = float(vp(0x14) >> 16) / 4.0f;
         v.x = float(vp(0x1A) & 0xFFFF) / 16.0f;
         v.y = float(vp(0x1A) >> 16) / 16.0f;
-        // SR2 rear view: the 2D frame covers [143,353) x [55,88), but the
-        // 3D node starts at (142,54). Centre the original lens under the
-        // border in native coordinates, before aspect and render scaling.
-        if (v.priority == 3 && std::abs(v.x - 142.f) < 1.f && std::abs(v.y - 54.f) < 1.f &&
+        // Skip the VS rear scene before traversing its models. The viewport
+        // chain can continue with unrelated instruments after this node.
+        if (hide_mirror_ && v.priority == 3 && std::abs(v.x - 143.f) <= 2.f && std::abs(v.y - 55.f) <= 2.f &&
             std::abs(v.w - 208.f) < 1.f && std::abs(v.h - 32.f) < 1.f) {
-            v.x = 248.f - .5f * v.w;
-            v.y = 71.5f - .5f * v.h;
+            uint32_t next = vp(1);
+            if (next != 0x01000000 && (next & 0xFFFFFF)) viewport(next & 0xFFFFFF, depth + 1);
+            return;
         }
         // A 496-wide picture drawn at the top of the screen with the rest left
         // black (cutscenes): centred instead, black bars above and below

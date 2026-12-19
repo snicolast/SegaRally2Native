@@ -281,7 +281,7 @@ private:
     float sharpen_ = 0;
     bool fxaa_ = false;
     uint32_t shadow_size_ = 4096;
-    bool multi_view_ = false;
+    bool multi_view_ = false, linked_view_ = false;
     Image shadow_map_;                 // depth seen from the sun
     float shadow_strength_ = 0;
     float shadow_matrix_[16] = {};     // view space -> shadow map, this frame
@@ -382,6 +382,7 @@ public:
     void set_sr2_hud_over_picture(bool on) { sr2_hud_over_picture_ = on; }
     bool sr2_between_screens() const;
     // Set before init. Each linked view owns its own shadow map.
+    void set_linked_view(bool on) { linked_view_ = on; }
     void set_multi_view(bool on) { multi_view_ = on; shadow_size_ = on ? 2048 : 4096; }
     int hud_top_rows() const { return multi_view_ ? 160 : 128; }
     static constexpr int SR2_HUD_LEFT_ROWS = 200, SR2_HUD_BOTTOM_ROW = 264;   // as compose.frag

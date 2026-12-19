@@ -23,16 +23,11 @@ std::wstring widen(const std::string& s) { return std::wstring(s.begin(), s.end(
 
 }  // namespace
 
-bool png_load(const std::string& path, int& w, int& h, std::vector<uint8_t>& rgba) {
-    IWICImagingFactory* f = wic();
-    if (!f) return false;
-    IWICBitmapDecoder* dec = nullptr;
+static bool decode_png(IWICBitmapDecoder* dec, int& w, int& h, std::vector<uint8_t>& rgba) {
     IWICBitmapFrameDecode* frame = nullptr;
     IWICBitmapSource* conv = nullptr;
     bool ok = false;
-    if (SUCCEEDED(f->CreateDecoderFromFilename(widen(path).c_str(), nullptr, GENERIC_READ,
-                                               WICDecodeMetadataCacheOnDemand, &dec)) &&
-        SUCCEEDED(dec->GetFrame(0, &frame)) &&
+    if (SUCCEEDED(dec->GetFrame(0, &frame)) &&
         SUCCEEDED(WICConvertBitmapSource(GUID_WICPixelFormat32bppRGBA, frame, &conv))) {
         UINT uw = 0, uh = 0;
         conv->GetSize(&uw, &uh);
@@ -44,6 +39,29 @@ bool png_load(const std::string& path, int& w, int& h, std::vector<uint8_t>& rgb
     if (conv) conv->Release();
     if (frame) frame->Release();
     if (dec) dec->Release();
+    return ok;
+}
+
+bool png_load(const std::string& path, int& w, int& h, std::vector<uint8_t>& rgba) {
+    IWICImagingFactory* f = wic();
+    IWICBitmapDecoder* dec = nullptr;
+    return f && SUCCEEDED(f->CreateDecoderFromFilename(widen(path).c_str(), nullptr, GENERIC_READ,
+                                                       WICDecodeMetadataCacheOnDemand, &dec)) &&
+           decode_png(dec, w, h, rgba);
+}
+
+bool png_resource(int id, int& w, int& h, std::vector<uint8_t>& rgba) {
+    IWICImagingFactory* f = wic();
+    HRSRC res = FindResourceW(nullptr, MAKEINTRESOURCEW(id), MAKEINTRESOURCEW(10)); // RT_RCDATA
+    if (!f || !res) return false;
+    auto bytes = static_cast<BYTE*>(LockResource(LoadResource(nullptr, res)));
+    IWICStream* stream = nullptr;
+    IWICBitmapDecoder* dec = nullptr;
+    if (!bytes || FAILED(f->CreateStream(&stream))) return false;
+    bool ok = SUCCEEDED(stream->InitializeFromMemory(bytes, SizeofResource(nullptr, res))) &&
+              SUCCEEDED(f->CreateDecoderFromStream(stream, nullptr, WICDecodeMetadataCacheOnDemand, &dec)) &&
+              decode_png(dec, w, h, rgba);
+    stream->Release();
     return ok;
 }
 

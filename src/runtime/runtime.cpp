@@ -558,6 +558,9 @@ void dev_write8(uint32_t a, uint8_t v) {
     if (a == 0xF0C00CFF)
         g_pci_cfg[le32_at(dev_ptr(0xF0800CF8)) & 0xFFFFFFFC] = le32_at(dev_ptr(0xF0C00CFC));
     if (a >= 0xC1000000 && a < 0xC1000100) g_scsi.wrote8(a & 0xFF, v, dev_ptr(0xC1000000));
+    // The CPU cabinet still runs the game and writes device memory, but
+    // has no renderer to consume texture uploads or frame snapshots.
+    if (g_opt.vs_bot() && g_opt.headless) return;
     // 0x94000000 is a texture FIFO: the whole stream is stored in order
     if ((a >> 24) == 0x94) g_texture_fifo.push_back(v);
     // 0x90000000: texture port, three words (source, header, trigger) per upload
@@ -1027,8 +1030,10 @@ void rt_dma_copy(uint32_t dst, uint32_t src, uint32_t n, bool swap) {
         }
         if (dst >= RAM_SIZE) {
             note_range(dst, run, true, dp[run - 1]);
-            if (r3d) g_r3d_dirty.insert(dst >> 16);
-            if (fifo) g_texture_fifo.insert(g_texture_fifo.end(), dp, dp + run);
+            if (!(g_opt.vs_bot() && g_opt.headless)) {
+                if (r3d) g_r3d_dirty.insert(dst >> 16);
+                if (fifo) g_texture_fifo.insert(g_texture_fifo.end(), dp, dp + run);
+            }
         }
         dst += run, src += run, n -= run;
     }
@@ -1792,10 +1797,13 @@ void rt_event(Ctx& c) {
             // The course of the race being run (round = course id + 6 x kind: championship,
             // practice, attract; docs/game_ram.md): 5 is SWEDISH, the Snowy course
             r3d_set_sr2_snowy(int32_t(rd32(G_ROUND)) % 6 == 5);
-            video_snapshot();
+            // The hidden VS cabinet joins via link state. No screen reads
+            // or 2D copies are needed in the race, even on every fourth
+            // vblank (the power-on logo check is only useful during boot).
+            if (!g_opt.vs_bot() || !g_opt.headless || g_boot_skip) video_snapshot();
             bool boot_done = g_arcade_entry ? arcade_entry_frame()
                              : g_versus_entry ? versus_entry_frame()
-                             : (g_frame % 4 == 0 && boot_logo_up()) || g_frame > g_boot_from + 3000;
+                             : g_boot_skip && ((g_frame % 4 == 0 && boot_logo_up()) || g_frame > g_boot_from + 3000);
             if (g_boot_skip && boot_done) {
                 g_boot_skip = g_fast_idle = false;
                 g_sound.set_dsp_enabled(true);

@@ -1553,7 +1553,7 @@ void R3DRenderer::record_uploads(Frame& f) {
     const size_t nbacks = vcount && (shadowmap_backs() || cam_on_) ? scene_->backs.size() : 0;   // (FREE CAMERA draws them too)
     // Motion Smooth draws several images of the same scene. Only the
     // interpolation factor changes. Reuse the resident vertices until set_scene.
-    if (multi_view_ && uploaded_serial_ == scene_serial_ && backs_uploaded_ == nbacks) return;
+    if (linked_view_ && uploaded_serial_ == scene_serial_ && backs_uploaded_ == nbacks) return;
     size_t total = vcount + nbacks;
     if (total * sizeof(R3DVertex) > vertices_.size) {
         Buffer larger;   // (with room to spare, or else just enough)

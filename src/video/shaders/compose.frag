@@ -307,6 +307,10 @@ vec4 front_layer(vec2 q) {
     // atlas coordinates change slot
     float lod = max(log2(ATLAS_CELL / 8.0 / max(pc.filter2d.y, 1e-3)), 0.0);
     vec4 g = textureLod(text_atlas, (corner + local * ATLAS_CELL) / vec2(textureSize(text_atlas, 0)), lod);
+    // Full-colour VS glyphs use the otherwise unused blue channel of
+    // the cell descriptor. Their alpha covers both fill and outline.
+    if (info.b > 0.5)
+        return f * (1.0 - g.a) + vec4(clamp(g.rgb + pc.hud.z, 0.0, 1.0) * g.a, g.a);
     vec4 top = texelFetch(text_cells, t + ivec2(1, 0), 0);
     vec4 bottom = texelFetch(text_cells, t + ivec2(2, 0), 0);
     vec4 edge = texelFetch(text_cells, t + ivec2(3, 0), 0);
