@@ -1801,6 +1801,14 @@ void R3DSceneBuilder::viewport(uint32_t addr, int depth) {
         v.h = float(vp(0x14) >> 16) / 4.0f;
         v.x = float(vp(0x1A) & 0xFFFF) / 16.0f;
         v.y = float(vp(0x1A) >> 16) / 16.0f;
+        // SR2 rear view: the 2D frame covers [143,353) x [55,88), but the
+        // 3D node starts at (142,54). Centre the original lens under the
+        // border in native coordinates, before aspect and render scaling.
+        if (v.priority == 3 && std::abs(v.x - 142.f) < 1.f && std::abs(v.y - 54.f) < 1.f &&
+            std::abs(v.w - 208.f) < 1.f && std::abs(v.h - 32.f) < 1.f) {
+            v.x = 248.f - .5f * v.w;
+            v.y = 71.5f - .5f * v.h;
+        }
         // A 496-wide picture drawn at the top of the screen with the rest left
         // black (cutscenes): centred instead, black bars above and below
         if (v.x == 0 && v.y == 0 && v.w >= 495 && v.h >= 200 && v.h < 380) v.y = std::floor((384 - v.h) / 2);
