@@ -9,6 +9,7 @@
 // out/textures/car/, so they can be found among the thousands of others.
 #pragma once
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -21,11 +22,28 @@ class TexturePack {
 public:
     static constexpr uint32_t MAX_SLOTS = 4096;   // replacement images on the GPU (slot 0 = none)
 
+    TexturePack();
+    ~TexturePack();
+
     // dir: folder with replacement PNGs; dump_dir: where new textures are
     // written (empty = no dumping); clean_dir: where the originals of the
     // replaced textures are remembered (empty = not kept between runs)
     void init(const std::string& dir, const std::string& dump_dir, const std::string& clean_dir = "");
     bool active() const { return unpaint_ || (use_files_ && !available_.empty()) || !dump_dir_.empty(); }
+
+    // From now on the replacement files are read by a thread of their own, all
+    // of them, starting at once: read when a texture was first drawn, each held
+    // up the picture while the disk and the PNG decoder took their time (a
+    // rival coming into view: 60-150 ms with an SSD, issue #248 with a hard
+    // disk). A texture whose file is not ready yet goes next, and the game's
+    // own is drawn until take_loaded hands it over. The originals kept in
+    // clean_dir are written by that thread too. Without this call (a replayed
+    // snapshot, the scene bench) lookup reads them itself, the same every time
+    void load_in_background();
+    // One replacement that thread has ready, to be uploaded by the renderer
+    // before the next scene is drawn; false: none. Lookups give its slot from
+    // here on (so called under the same lock as they are)
+    bool take_loaded(RgbaImage& out);
 
     // HD LIVERIES off: the replacement files are not used (the cars keep the
     // ROM's own textures); set_unpaint_shadows still applies
@@ -69,10 +87,16 @@ private:
     struct Entry {
         uint64_t generation;
         uint32_t slot;
+        uint64_t waiting = 0;   // the replacement being read for it (0 = none): looked up again once it is here
     };
     uint32_t resolve(uint32_t tex, R3DTextureRam& ram, uint64_t& generation);
     uint64_t decode_texture(uint32_t tex, R3DTextureRam& ram, uint64_t& generation, int& w, int& h);
-    uint32_t load_slot(uint64_t hash);   // the replacement's slot, loading it (0 = none)
+    uint32_t load_slot(uint64_t hash);   // the replacement's slot, loading it (0 = none, or not yet: waiting_)
+    void forget_waiting(uint64_t hash);
+
+    struct Loader;   // load_in_background's thread
+    std::unique_ptr<Loader> loader_;
+    uint64_t waiting_ = 0;   // what the last load_slot is waiting for
     uint32_t dirty_slot(int w, int h, uint64_t hash);
     uint32_t unpainted_slot(uint32_t tex, int w, int h, uint64_t hash);
 

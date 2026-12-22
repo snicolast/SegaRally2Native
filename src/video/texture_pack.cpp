@@ -3,11 +3,16 @@
 #include "../common/fnv1a.h"
 
 #include <windows.h>
+#include <objbase.h>
 
 #include <algorithm>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
+#include <deque>
+#include <mutex>
+#include <thread>
 
 namespace {
 
@@ -74,10 +79,147 @@ size_t painted_over(const uint16_t* t, const uint16_t* b, size_t n) {
 
 }  // namespace
 
+// The thread of load_in_background. What it is asked for goes in this order:
+// the replacements being drawn already, the originals to keep, the rest of the pack
+struct TexturePack::Loader {
+    struct Loaded {
+        uint64_t hash;
+        bool ok;
+        RgbaImage img;
+    };
+    struct Save {
+        std::string path;
+        int w, h;
+        std::vector<uint8_t> rgba;
+    };
+
+    explicit Loader(const std::string& dir) : dir_(dir), thread_([this] { run(); }) {}
+    ~Loader() {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            stop_ = true;
+        }
+        wake_.notify_one();
+        thread_.join();
+    }
+
+    // Each file is read once: asked for again, it only moves ahead
+    void load(uint64_t hash, bool now) {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (now) {
+                if (!wanted_.insert(hash).second) return;
+                auto at = std::find(files_.begin(), files_.end(), hash);
+                if (at != files_.end()) files_.erase(at);
+                else if (!asked_.insert(hash).second) return;   // being read, or read
+                urgent_.push_back(hash);
+            } else {
+                if (!asked_.insert(hash).second) return;
+                files_.push_back(hash);
+            }
+        }
+        wake_.notify_one();
+    }
+    void save(Save s) {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            saves_.push_back(std::move(s));
+        }
+        wake_.notify_one();
+    }
+    // One that is read (those being drawn first)
+    bool take(Loaded& out) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (loaded_.empty()) return false;
+        auto at = std::find_if(loaded_.begin(), loaded_.end(), [&](const Loaded& l) { return wanted_.count(l.hash) != 0; });
+        if (at == loaded_.end()) at = loaded_.begin();
+        out = std::move(*at);
+        loaded_.erase(at);
+        return true;
+    }
+
+private:
+    void run() {
+#ifdef _WIN32
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);   // (the PNG codec's)
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#endif
+        std::unique_lock<std::mutex> lock(mutex_);
+        for (;;) {
+            wake_.wait(lock, [&] { return stop_ || !urgent_.empty() || !saves_.empty() || !files_.empty(); });
+            if (stop_) return;
+            if (urgent_.empty() && !saves_.empty()) {
+                Save s = std::move(saves_.front());
+                saves_.pop_front();
+                lock.unlock();
+                // (whole or not at all: the program may end while it is written)
+                const std::string tmp = s.path + ".tmp";
+                if (png_save(tmp, s.w, s.h, s.rgba.data())) MoveFileExA(tmp.c_str(), s.path.c_str(), MOVEFILE_REPLACE_EXISTING);
+                lock.lock();
+                continue;
+            }
+            std::deque<uint64_t>& from = urgent_.empty() ? files_ : urgent_;
+            Loaded l{from.front(), false, {}};
+            from.pop_front();
+            lock.unlock();
+            char name[32];
+            snprintf(name, sizeof(name), "/%016llx.png", (unsigned long long)l.hash);
+            l.ok = png_load(dir_ + name, l.img.w, l.img.h, l.img.rgba);
+            if (!l.ok) fprintf(stderr, "[textures] could not read %s%s\n", dir_.c_str(), name);
+            lock.lock();
+            loaded_.push_back(std::move(l));
+        }
+    }
+
+    const std::string dir_;
+    std::mutex mutex_;
+    std::condition_variable wake_;
+    std::deque<uint64_t> urgent_, files_;
+    std::deque<Save> saves_;
+    std::deque<Loaded> loaded_;
+    std::unordered_set<uint64_t> asked_, wanted_;
+    bool stop_ = false;
+    std::thread thread_;   // (last: it uses all of the above)
+};
+
+TexturePack::TexturePack() = default;
+TexturePack::~TexturePack() = default;
+
+void TexturePack::load_in_background() {
+    if (loader_ || available_.empty()) return;
+    loader_ = std::make_unique<Loader>(dir_);
+    if (use_files_)
+        for (uint64_t hash : available_) loader_->load(hash, false);
+}
+
+bool TexturePack::take_loaded(RgbaImage& out) {
+    Loader::Loaded l;
+    while (loader_ && use_files_ && loader_->take(l)) {
+        if (l.ok && slots_.size() + 1 < max_slots_) {
+            l.img.slot = uint32_t(slots_.size() + 1);
+            slots_[l.hash] = l.img.slot;
+            out = std::move(l.img);
+            forget_waiting(l.hash);
+            return true;
+        }
+        available_.erase(l.hash);
+        forget_waiting(l.hash);
+    }
+    return false;
+}
+
+void TexturePack::forget_waiting(uint64_t hash) {
+    for (auto it = cache_.begin(); it != cache_.end();)
+        it = it->second.waiting == hash ? cache_.erase(it) : std::next(it);
+}
+
 void TexturePack::set_use_files(bool on) {
     if (on == use_files_) return;
     use_files_ = on;
     cache_.clear();
+    if (on && loader_)   // (off from the start: nothing was read)
+        for (uint64_t hash : available_)
+            if (!slots_.count(hash)) loader_->load(hash, false);
 }
 
 void TexturePack::set_unpaint_shadows(bool on) {
@@ -119,8 +261,9 @@ uint32_t TexturePack::lookup(uint32_t tex, R3DTextureRam& ram) {
     uint64_t generation = ram.texture_generation(x, y, w, h);
     auto it = cache_.find(tex);
     if (it != cache_.end() && it->second.generation == generation) return it->second.slot;
+    waiting_ = 0;
     uint32_t slot = resolve(tex, ram, generation);
-    cache_[tex] = {generation, slot};
+    cache_[tex] = {generation, slot, slot ? 0 : waiting_};
     return slot;
 }
 
@@ -176,7 +319,8 @@ uint32_t TexturePack::resolve(uint32_t tex, R3DTextureRam& ram, uint64_t& genera
                 CreateDirectoryA(clean_dir_.c_str(), nullptr);
                 char file[64];
                 snprintf(file, sizeof(file), "/%08x_%016llx.png", tex, (unsigned long long)hash);
-                png_save(clean_dir_ + file, w, h, rgba_.data());
+                if (loader_) loader_->save({clean_dir_ + file, w, h, rgba_});
+                else png_save(clean_dir_ + file, w, h, rgba_.data());
             }
         }
         return load_slot(hash);
@@ -251,6 +395,11 @@ uint32_t TexturePack::load_slot(uint64_t hash) {
     auto loaded = slots_.find(hash);
     if (loaded != slots_.end()) return loaded->second;
     if (!available_.count(hash) || slots_.size() + 1 >= max_slots_) return 0;
+    if (loader_) {
+        loader_->load(hash, true);
+        waiting_ = hash;
+        return 0;
+    }
     char name[32];
     snprintf(name, sizeof(name), "/%016llx.png", (unsigned long long)hash);
     RgbaImage img;

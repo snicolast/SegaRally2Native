@@ -992,6 +992,23 @@ int main(int argc, char** argv) {
     }
     boot_log("records, audio, game thread");
 
+    TexturePack pack;
+    // (save/clean_textures: the originals of the replaced textures, seen once and kept, so a car's livery
+    // is recognised with the mud or snow the game blends into it; texture_pack.h)
+    pack.init("textures", g_opt.dump_textures ? "out/textures" : "", "save/clean_textures");
+    // HD LIVERIES off (classic_liveries): the cars keep the ROM's own textures;
+    // the pack stays loaded so the option changes during a race (dumping keeps it on).
+    // With the sun shadows, FOREST's road without the shadows painted into it (texture_pack.h)
+    auto texture_pack = [&]() -> TexturePack* {
+        pack.set_use_files(!g_opt.classic_liveries || g_opt.dump_textures);
+        pack.set_unpaint_shadows(g_opt.shadows);
+        return &pack;
+    };
+    // The liveries are read while the shaders compile, the splash and the menu
+    // go by (a snapshot's replay and the scene bench: as they are drawn, the same every time)
+    if (g_opt.replay.empty() && !(getenv("SR2_SCENE_BENCH") && *getenv("SR2_SCENE_BENCH"))) texture_pack()->load_in_background();
+    boot_log("livery list");
+
     R3DRenderer renderer;
     if (!renderer.init(presenter, g_opt.supersample, g_opt.msaa, g_opt.aniso, g_opt.dlaa, g_opt.dlss, g_opt.dlss_model)) {
         fprintf(stderr, "Could not start the 3D renderer\n");
@@ -1035,19 +1052,7 @@ int main(int argc, char** argv) {
     }
     R3DSceneBuilder builder;
     builder.set_remove_letterbox(!g_opt.letterbox);
-    TexturePack pack;
-    // (save/clean_textures: the originals of the replaced textures, seen once and kept, so a car's livery
-    // is recognised with the mud or snow the game blends into it; texture_pack.h)
-    pack.init("textures", g_opt.dump_textures ? "out/textures" : "", "save/clean_textures");
     pack.set_max_slots(renderer.texture_slots());
-    // HD LIVERIES off (classic_liveries): the cars keep the ROM's own textures;
-    // the pack stays loaded so the option changes during a race (dumping keeps it on).
-    // With the sun shadows, FOREST's road without the shadows painted into it (texture_pack.h)
-    auto texture_pack = [&]() -> TexturePack* {
-        pack.set_use_files(!g_opt.classic_liveries || g_opt.dump_textures);
-        pack.set_unpaint_shadows(g_opt.shadows);
-        return &pack;
-    };
     // The race is on FOREST: the round (0x22CF48) is the course id + 6 x the kind, FOREST's id 1
     // (docs/game_ram.md); R3DSceneBuilder::set_forest
     auto forest_race = [] {
@@ -2424,6 +2429,13 @@ int main(int argc, char** argv) {
         press_update();
         parts.input = qpc_seconds() - input_from;
         parts.vibration = g_vibration_seconds;
+        // A livery read in the background, one an image; never waiting for a scene being built
+        if (std::unique_lock<std::mutex> lock(prep_mutex, std::try_to_lock); lock.owns_lock()) {
+            std::vector<RgbaImage> livery(1);
+            const bool ready = pack.take_loaded(livery[0]);
+            lock.unlock();
+            if (ready) renderer.add_replacements(livery);
+        }
         photo_mode::update(presenter, renderer, frontend.active());
         // (the picture stands still, so it is redone here)
         if (photo_mode::take_redraw() && layers_shown) apply_2d(*layers_shown);

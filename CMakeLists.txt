@@ -361,13 +361,17 @@ if(LW_TESTS)
     # HD HUD pictures: more different ones in a session than GPU slots
     add_executable(pack2d_test tests/pack2d_test.cpp src/video/pack2d.cpp src/video/image_io.cpp)
     target_link_libraries(pack2d_test PRIVATE ole32 windowscodecs)
+    # HD liveries read by a thread of their own
+    add_executable(texture_pack_test tests/texture_pack_test.cpp src/video/texture_pack.cpp src/video/image_io.cpp
+        src/video/r3d_state.cpp)
+    target_link_libraries(texture_pack_test PRIVATE ole32 windowscodecs)
     add_executable(telemetry_test tests/telemetry_test.cpp src/runtime/telemetry_ogs.cpp src/runtime/inputs.cpp)
     target_link_libraries(telemetry_test PRIVATE ws2_32)
     add_executable(ffb_model_test tests/ffb_model_test.cpp src/runtime/ffb_model.cpp src/runtime/inputs.cpp)
     # save/settings.ini and the command-line options it becomes
     add_executable(settings_test tests/settings_test.cpp src/ui/frontend_settings.cpp src/runtime/settings_bridge.cpp)
     set(LW_TEST_TARGETS tilegen_test fnv_test options_test audio_stream_test rom_zip_test jtag_test r3d_state_test
-        menu_music_test achievements_csv_test disk_writer_test pack2d_test telemetry_test settings_test
+        menu_music_test achievements_csv_test disk_writer_test pack2d_test texture_pack_test telemetry_test settings_test
         ffb_model_test link_board_test)
     foreach(t ${LW_TEST_TARGETS})
         target_include_directories(${t} PRIVATE src/video src/common src/runtime src/audio src/ui ${MINIZ_DIR})
@@ -388,6 +392,7 @@ if(LW_TESTS)
     add_test(NAME achievements_csv COMMAND achievements_csv_test)
     add_test(NAME disk_writer COMMAND disk_writer_test)
     add_test(NAME pack2d COMMAND pack2d_test)
+    add_test(NAME texture_pack COMMAND texture_pack_test)
     add_test(NAME telemetry COMMAND telemetry_test)
     add_test(NAME settings COMMAND settings_test)
     add_test(NAME ffb_model COMMAND ffb_model_test)
