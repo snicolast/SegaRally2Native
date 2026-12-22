@@ -217,7 +217,7 @@ bool notice(bool pad_prompts, const wchar_t*& title, const wchar_t*& text, bool&
     title = saved ? L"PHOTO SAVED" : L"PHOTO MODE";
     text = saved         ? msg_saved
            : pad_prompts ? L"A photo   STICKS move and look   LT RT down up   RB fast   LB slow   X texts   Y reset   B exit"
-                         : L"ENTER photo   WASD QE move   MOUSE look   H texts   R reset   ESC exit";
+                         : L"ENTER / SPACE photo   WASD QE move   MOUSE look   H texts   R reset   ESC exit";
     visible = !ui_hidden;
     return true;
 }

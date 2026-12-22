@@ -396,7 +396,7 @@ std::vector<Frontend::Item> Frontend::items() const {
                  L"How vivid the colours are (100% = original)"},
                 {OPT_GAMMA, L"GAMMA", gamma_text, L"Brightness of the mid-tones (1.00 = original)"},
                 {OPT_SPEED_BLUR, L"SPEED BLUR", BLOOM_LEVELS[settings.speed_blur],
-                 L"Not in the original: the sides of the picture blur as the car goes faster"},
+                 L"The sides of the picture blur as the car goes faster"},
                 {OPT_SHARPEN, L"SHARPEN", on_off(settings.sharpen),
                  L"Brings back texture detail after the edge smoothing, without halos"},
                 {OPT_TELEMETRY, L"TELEMETRY", on_off(settings.telemetry),

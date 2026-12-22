@@ -1,6 +1,6 @@
 // PHOTO MODE (not in the original): in a race F8, the right stick's click or
 // the pause's entry stand the game still, hide what is drawn over the picture
-// and give a free camera; ENTER saves photos/photo_<date>.png. app.cpp only
+// and give a free camera; ENTER or SPACE saves photos/photo_<date>.png. app.cpp only
 // calls these
 #pragma once
 #include "app_internal.h"
