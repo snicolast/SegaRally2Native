@@ -11,9 +11,6 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
-[62] 22 December 2026
-- New: SPEED BLUR in OPTIONS > GRAPHICS (OFF by default; LOW, MEDIUM or HIGH). The sides of the picture blur as the car goes faster. Thanks to norpius!
-
 [61] 20 December 2026
 - New: PHOTO MODE in a race, PC EDITION only (F8, the right stick's click or the pause menu). Move the camera freely and save a picture in photos\. Thanks to norpius!
 
