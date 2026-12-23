@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 bool R3DRayTracer::create_buffer(Buffer& b, VkDeviceSize size, VkBufferUsageFlags usage, bool host) {
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -21,9 +22,12 @@ bool R3DRayTracer::create_buffer(Buffer& b, VkDeviceSize size, VkBufferUsageFlag
     ai.memoryTypeIndex = vk_->find_memory(req.memoryTypeBits, host ? VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
                                                                          VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
                                                                    : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (vkAllocateMemory(dev_, &ai, nullptr, &b.memory) != VK_SUCCESS) return false;
-    vkBindBufferMemory(dev_, b.buffer, b.memory, 0);
-    if (host) vkMapMemory(dev_, b.memory, 0, VK_WHOLE_SIZE, 0, &b.mapped);
+    if (ai.memoryTypeIndex == UINT32_MAX || vkAllocateMemory(dev_, &ai, nullptr, &b.memory) != VK_SUCCESS ||
+        vkBindBufferMemory(dev_, b.buffer, b.memory, 0) != VK_SUCCESS ||
+        (host && vkMapMemory(dev_, b.memory, 0, VK_WHOLE_SIZE, 0, &b.mapped) != VK_SUCCESS)) {
+        destroy_buffer(b);
+        return false;
+    }
     VkBufferDeviceAddressInfo addr{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
     addr.buffer = b.buffer;
     b.address = vkGetBufferDeviceAddress(dev_, &addr);
@@ -73,15 +77,45 @@ void R3DRayTracer::build_info(VkAccelerationStructureBuildGeometryInfoKHR& info,
 
 bool R3DRayTracer::reserve(uint32_t triangles) {
     if (triangles <= capacity_ && levels_[0].blas) return true;
-    uint32_t cap = std::max({triangles + triangles / 2, capacity_, 8192u});
-    vkDeviceWaitIdle(dev_);
-    for (Level& l : levels_) {
-        if (l.blas) vkDestroyAccelerationStructureKHR(dev_, l.blas, nullptr);
-        l.blas = VK_NULL_HANDLE;
-        destroy_buffer(l.storage);
+    // The larger ones first, then the old ones go: with no memory for them the
+    // old ones are put back, as the shaders and the top level still use them
+    struct {
+        Buffer positions, cutouts, scratch, storage[LEVELS];
+        VkDeviceSize tlas_scratch_offset = 0, scratch_offset[LEVELS] = {};
+        VkAccelerationStructureKHR blas[LEVELS] = {};
+        VkDeviceAddress address[LEVELS] = {};
+    } other;
+    auto swap_with_other = [&] {
+        std::swap(positions_, other.positions);
+        std::swap(cutouts_, other.cutouts);
+        std::swap(scratch_, other.scratch);
+        std::swap(tlas_scratch_offset_, other.tlas_scratch_offset);
+        for (int i = 0; i < LEVELS; i++) {
+            std::swap(levels_[i].storage, other.storage[i]);
+            std::swap(levels_[i].blas, other.blas[i]);
+            std::swap(levels_[i].address, other.address[i]);
+            std::swap(levels_[i].scratch_offset, other.scratch_offset[i]);
+        }
+    };
+    swap_with_other();
+    const uint32_t cap = std::max({triangles + triangles / 2, capacity_, 8192u});
+    const bool ok = allocate(cap);
+    if (ok) {
+        vkDeviceWaitIdle(dev_);   // frames in flight may still use the old ones
+        capacity_ = cap;
+        generation_++;
+    } else {
+        swap_with_other();
     }
-    for (Buffer* b : {&positions_, &cutouts_, &scratch_}) destroy_buffer(*b);
-    capacity_ = 0;
+    for (int i = 0; i < LEVELS; i++) {
+        if (other.blas[i]) vkDestroyAccelerationStructureKHR(dev_, other.blas[i], nullptr);
+        destroy_buffer(other.storage[i]);
+    }
+    for (Buffer* b : {&other.positions, &other.cutouts, &other.scratch}) destroy_buffer(*b);
+    return ok;
+}
+
+bool R3DRayTracer::allocate(uint32_t cap) {
     if (!create_buffer(positions_, VkDeviceSize(cap) * 36,
                        VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR, true) ||
         !create_buffer(cutouts_, HEADER + VkDeviceSize(cap) * sizeof(Cutout), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true))
@@ -142,8 +176,6 @@ bool R3DRayTracer::reserve(uint32_t triangles) {
         ci.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
         if (vkCreateAccelerationStructureKHR(dev_, &ci, nullptr, &tlas_) != VK_SUCCESS) return false;
     }
-    capacity_ = cap;
-    generation_++;
     return true;
 }
 
@@ -360,9 +392,14 @@ void R3DRayTracer::prepare(const R3DScene& scene, const R3DViewport& world, floa
     }
     uint32_t total = 0;
     for (Level& l : levels_) total += uint32_t((l.solid_pos.size() + l.cut_pos.size()) / 9);
-    if (!reserve(total)) {
-        for (Level& l : levels_) l.solid = l.cut = 0;
-        return;
+    if (!reserve(total)) {   // no memory for this world: an empty one, nothing traced in this image
+        static bool told = false;
+        if (!told) fprintf(stderr, "[raytrace] no memory for %u triangles: not traced\n", total);
+        told = true;
+        for (Level& l : levels_) {
+            l.solid_pos.clear(), l.cut_pos.clear();
+            l.solid_data.clear(), l.cut_data.clear();
+        }
     }
     float* pos = static_cast<float*>(positions_.mapped);
     uint32_t* header = static_cast<uint32_t*>(cutouts_.mapped);

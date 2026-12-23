@@ -236,7 +236,7 @@ private:
     // push constants of compose.frag (both defined in r3d_renderer.cpp)
     struct Frame;
     struct ComposePush;
-    void record_uploads(const Frame& f);
+    void record_uploads(Frame& f);
     void record_shadows(const Frame& f);
     void record_world(const Frame& f);
     void record_world_depth(const Frame& f, const R3DViewport& w, bool msaa, bool ao_on);

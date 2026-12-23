@@ -88,7 +88,9 @@ private:
     };
     bool create_buffer(Buffer& b, VkDeviceSize size, VkBufferUsageFlags usage, bool host);
     void destroy_buffer(Buffer& b);
-    bool reserve(uint32_t triangles);   // capacity of each bottom level and of the inputs
+    // Capacity of each bottom level and of the inputs. false: no memory for more, those there stay
+    bool reserve(uint32_t triangles);
+    bool allocate(uint32_t cap);   // reserve's: all of them made, for `cap` triangles
     void build_info(VkAccelerationStructureBuildGeometryInfoKHR& info, VkAccelerationStructureGeometryKHR geo[2],
                     const Level& level) const;
 

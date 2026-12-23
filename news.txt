@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[64] 24 December 2026
+- General stability improvements, mainly when the graphics card is low on memory.
+
 [63] 24 December 2026
 - HD LIVERIES: a change that may fix the broken picture or crash at the start of a race on some PCs.
 

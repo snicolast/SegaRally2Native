@@ -121,9 +121,12 @@ bool R3DRenderer::create_buffer(Buffer& b, size_t size, VkBufferUsageFlags usage
     ai.allocationSize = req.size;
     ai.memoryTypeIndex = vk_->find_memory(req.memoryTypeBits,
                                           VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    if (vkAllocateMemory(dev_, &ai, nullptr, &b.memory) != VK_SUCCESS) return false;
-    vkBindBufferMemory(dev_, b.buffer, b.memory, 0);
-    vkMapMemory(dev_, b.memory, 0, VK_WHOLE_SIZE, 0, &b.mapped);
+    if (ai.memoryTypeIndex == UINT32_MAX || vkAllocateMemory(dev_, &ai, nullptr, &b.memory) != VK_SUCCESS ||
+        vkBindBufferMemory(dev_, b.buffer, b.memory, 0) != VK_SUCCESS ||
+        vkMapMemory(dev_, b.memory, 0, VK_WHOLE_SIZE, 0, &b.mapped) != VK_SUCCESS) {
+        destroy_buffer(b);
+        return false;
+    }
     b.size = size;
     return true;
 }
@@ -1078,10 +1081,7 @@ bool R3DRenderer::upload_slot(VkDescriptorSet set, uint32_t binding, VkSampler s
         img.h = uint32_t(h);
 
         Buffer staging;
-        if (!create_buffer(staging, rgba.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT)) {
-            destroy_buffer(staging);
-            return false;
-        }
+        if (!create_buffer(staging, rgba.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT)) return false;
         memcpy(staging.mapped, rgba.data(), rgba.size());
         const bool filled = vk_->run_once([&](VkCommandBuffer cmd) {
             auto barrier = [&](uint32_t level, VkImageLayout from, VkImageLayout to) {
@@ -1510,7 +1510,7 @@ struct R3DRenderer::Frame {
 };
 
 // Texture RAM rows, 2D layers and the scene's vertices changed since the last frame
-void R3DRenderer::record_uploads(const Frame& f) {
+void R3DRenderer::record_uploads(Frame& f) {
     VkCommandBuffer cmd = f.cmd;
     const size_t vcount = f.vcount;
     // Uploads
@@ -1553,9 +1553,18 @@ void R3DRenderer::record_uploads(const Frame& f) {
     const size_t nbacks = vcount && (shadowmap_backs() || cam_on_) ? scene_->backs.size() : 0;   // (FREE CAMERA draws them too)
     size_t total = vcount + nbacks;
     if (total * sizeof(R3DVertex) > vertices_.size) {
+        Buffer larger;   // (with room to spare, or else just enough)
+        if (!create_buffer(larger, total * sizeof(R3DVertex) * 2, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) &&
+            !create_buffer(larger, total * sizeof(R3DVertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT)) {
+            static bool told = false;
+            if (!told) fprintf(stderr, "[video] no memory for the %zu vertices of the 3D scene: not drawn\n", total);
+            told = true;
+            f.vcount = backs_uploaded_ = 0;   // this image without its 3D; tried again on the next
+            return;
+        }
         vkDeviceWaitIdle(dev_);
         destroy_buffer(vertices_);
-        create_buffer(vertices_, total * sizeof(R3DVertex) * 2, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+        vertices_ = larger;
     }
     if (vcount) memcpy(vertices_.mapped, scene_->vertices.data(), vcount * sizeof(R3DVertex));
     if (nbacks)
