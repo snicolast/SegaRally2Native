@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[63] 24 December 2026
+- HD LIVERIES: a change that may fix the broken picture or crash at the start of a race on some PCs.
+
 [62] 22 December 2026
 - New: SPEED BLUR in OPTIONS > GRAPHICS (OFF by default; LOW, MEDIUM or HIGH). The sides of the picture blur as the car goes faster. Thanks to norpius!
 - HD LIVERIES: now loaded in the background from start-up, which should reduce the short freezes in races on hard disks.
