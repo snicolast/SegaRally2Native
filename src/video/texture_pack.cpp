@@ -127,12 +127,12 @@ struct TexturePack::Loader {
         }
         wake_.notify_one();
     }
-    // One that is read (those being drawn first)
-    bool take(Loaded& out) {
+    // One that is read: that one, or (0) any a texture is waiting for
+    bool take(uint64_t hash, Loaded& out) {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (loaded_.empty()) return false;
-        auto at = std::find_if(loaded_.begin(), loaded_.end(), [&](const Loaded& l) { return wanted_.count(l.hash) != 0; });
-        if (at == loaded_.end()) at = loaded_.begin();
+        auto at = std::find_if(loaded_.begin(), loaded_.end(),
+                               [&](const Loaded& l) { return hash ? l.hash == hash : wanted_.count(l.hash) != 0; });
+        if (at == loaded_.end()) return false;
         out = std::move(*at);
         loaded_.erase(at);
         return true;
@@ -194,7 +194,7 @@ void TexturePack::load_in_background() {
 
 bool TexturePack::take_loaded(RgbaImage& out) {
     Loader::Loaded l;
-    while (loader_ && use_files_ && loader_->take(l)) {
+    while (loader_ && use_files_ && loader_->take(0, l)) {
         if (l.ok && slots_.size() + 1 < max_slots_) {
             l.img.slot = uint32_t(slots_.size() + 1);
             slots_[l.hash] = l.img.slot;
@@ -396,6 +396,16 @@ uint32_t TexturePack::load_slot(uint64_t hash) {
     if (loaded != slots_.end()) return loaded->second;
     if (!available_.count(hash) || slots_.size() + 1 >= max_slots_) return 0;
     if (loader_) {
+        if (Loader::Loaded l; loader_->take(hash, l)) {   // read already: drawn from now on
+            if (!l.ok) {
+                available_.erase(hash);
+                return 0;
+            }
+            l.img.slot = uint32_t(slots_.size() + 1);
+            slots_[hash] = l.img.slot;
+            pending_.push_back(std::move(l.img));
+            return slots_[hash];
+        }
         loader_->load(hash, true);
         waiting_ = hash;
         return 0;
@@ -581,6 +591,20 @@ uint32_t TexturePack::own_picture(const std::string& file, float top, float bott
     printf("[textures] %s, rows %d-%d: own picture %dx%d\n", file.c_str(), y0, y1, img.w, img.h);
     pending_.push_back(std::move(img));
     return slot;
+}
+
+void TexturePack::drop_slot(uint32_t slot) {
+    if (!slot) return;
+    // (the entries stay, with no slot: found again, and not loaded again)
+    for (auto& [hash, s] : slots_)
+        if (s == slot) s = 0;
+    for (auto& [hash, s] : unpainted_)
+        if (s == slot) s = 0;
+    for (auto& [hash, s] : dirty_) {
+        if ((s & 0xFFFF) == slot) s = 0;
+        else if (s >> 16 == slot) s &= 0xFFFF;
+    }
+    cache_.clear();
 }
 
 std::vector<RgbaImage> TexturePack::take_new_images() {

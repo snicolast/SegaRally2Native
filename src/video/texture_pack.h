@@ -35,13 +35,15 @@ public:
     // of them, starting at once: read when a texture was first drawn, each held
     // up the picture while the disk and the PNG decoder took their time (a
     // rival coming into view: 60-150 ms with an SSD, issue #248 with a hard
-    // disk). A texture whose file is not ready yet goes next, and the game's
-    // own is drawn until take_loaded hands it over. The originals kept in
+    // disk). They wait in memory: only those drawn get a slot, and room on the
+    // GPU (all of them at once, some 180 MB, may be more than it has left). A
+    // texture whose file is not ready yet goes next, and the game's own is
+    // drawn until take_loaded hands it over. The originals kept in
     // clean_dir are written by that thread too. Without this call (a replayed
     // snapshot, the scene bench) lookup reads them itself, the same every time
     void load_in_background();
-    // One replacement that thread has ready, to be uploaded by the renderer
-    // before the next scene is drawn; false: none. Lookups give its slot from
+    // One replacement a texture was waiting for, now read, to be uploaded by the
+    // renderer before the next scene is drawn; false: none. Lookups give its slot from
     // here on (so called under the same lock as they are)
     bool take_loaded(RgbaImage& out);
 
@@ -80,7 +82,9 @@ public:
 
     // Replacements loaded since the last call, to be uploaded by the renderer
     std::vector<RgbaImage> take_new_images();
-
+    // A picture that did not fit on the GPU (R3DRenderer::take_failed): not used
+    // again, the game's own texture is drawn (or the livery without its dirt)
+    void drop_slot(uint32_t slot);
 
 private:
     uint32_t max_slots_ = MAX_SLOTS;

@@ -45,6 +45,14 @@ public:
     void frame(const RecordFn& record);
 
     std::string device_name() const { return device_name_; }
+    // The GPU's own memory, MB: all of it, and what this program uses and may
+    // use of it now (0: the driver does not tell)
+    struct MemoryUse {
+        uint32_t total = 0, used = 0, budget = 0;
+    };
+    MemoryUse memory_use() const;
+    // The GPU stopped working (driver reset, out of memory): nothing is drawn any more
+    bool device_lost() const { return lost_; }
     // The device has ray queries and acceleration structures (ray traced effects)
     bool ray_query() const { return ray_query_; }
     // Sampled images can be bound with update-after-bind (higher descriptor limits)
@@ -109,7 +117,8 @@ public:
     void show_wait(const char* line = nullptr, float done = -1.0f);
     VkImage current_image() const { return current_image_; }   // the swapchain image frame() is recording
     // Runs one-off commands (initial uploads) and waits
-    void run_once(const std::function<void(VkCommandBuffer)>& fn);
+    // (false: the GPU did not take it, or was lost)
+    bool run_once(const std::function<void(VkCommandBuffer)>& fn);
     // Saves the next presented frame as a BMP file
     void capture_next(const std::string& path) { capture_path_ = path; }
 
@@ -168,6 +177,7 @@ private:
     uint32_t queue_family_ = 0;
     VkQueue queue_ = VK_NULL_HANDLE;
     std::string device_name_;
+    bool lost_ = false, memory_budget_ = false;
     VkPipelineCache pipeline_cache_ = VK_NULL_HANDLE;
     std::string pipeline_cache_file_;
     size_t pipeline_cache_saved_ = 0;   // bytes of the file as last loaded or written

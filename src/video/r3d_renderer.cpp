@@ -427,6 +427,19 @@ bool R3DRenderer::init(VkPresenter& vk, float supersample, int msaa, int aniso, 
     ai.pSetLayouts = &compose_fx_layout_;
     for (VkDescriptorSet* s : {&compose_fx_set_, &compose_fx_inner_set_, &compose_fx_measure_set_})
         vkAllocateDescriptorSets(dev_, &ai, s);
+    {   // Every picture's slot starts blank: one never filled is not read as whatever the GPU has there
+        std::vector<VkDescriptorImageInfo> blank(std::max(texture_slots_, uint32_t(Pack2D::MAX_SLOTS)),
+                                                 {linear_, blank_color_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+        VkWriteDescriptorSet bw[2] = {{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
+        for (int i = 0; i < 2; i++) {
+            bw[i].dstSet = i == 0 ? r3d_set_ : compose_set_;
+            bw[i].dstBinding = i == 0 ? 1 : 3;
+            bw[i].descriptorCount = i == 0 ? texture_slots_ : uint32_t(Pack2D::MAX_SLOTS);
+            bw[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            bw[i].pImageInfo = blank.data();
+        }
+        vkUpdateDescriptorSets(dev_, 2, bw, 0, nullptr);
+    }
     {   // The second sets: the stand-ins until the images exist (ensure_targets)
         auto put = [&](VkDescriptorSet set, uint32_t binding, VkSampler sampler, VkImageView view) {
             VkDescriptorImageInfo info{sampler, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
@@ -1030,12 +1043,13 @@ void R3DRenderer::upload_texture_rows(const std::vector<uint16_t>& rows, int y0,
     }
 }
 
-void R3DRenderer::upload_slot(VkDescriptorSet set, uint32_t binding, VkSampler sampler, uint32_t slot, int w, int h,
+bool R3DRenderer::upload_slot(VkDescriptorSet set, uint32_t binding, VkSampler sampler, uint32_t slot, int w, int h,
                               const std::vector<uint8_t>& rgba, bool replace) {
-    {
-        uint32_t mips = 1;
-        while ((std::max(w, h) >> mips) > 0) mips++;
-        Image img;
+    uint32_t mips = 1;
+    while ((std::max(w, h) >> mips) > 0) mips++;
+    Image img;
+    // Its image, filled; false when the GPU has no room for it
+    auto make = [&] {
         VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         ii.imageType = VK_IMAGE_TYPE_2D;
         ii.format = VK_FORMAT_R8G8B8A8_UNORM;
@@ -1045,30 +1059,31 @@ void R3DRenderer::upload_slot(VkDescriptorSet set, uint32_t binding, VkSampler s
         ii.samples = VK_SAMPLE_COUNT_1_BIT;
         ii.tiling = VK_IMAGE_TILING_OPTIMAL;
         ii.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-        if (vkCreateImage(dev_, &ii, nullptr, &img.image) != VK_SUCCESS) return;
+        if (vkCreateImage(dev_, &ii, nullptr, &img.image) != VK_SUCCESS) return false;
         VkMemoryRequirements req;
         vkGetImageMemoryRequirements(dev_, img.image, &req);
         VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
         ai.allocationSize = req.size;
         ai.memoryTypeIndex = vk_->find_memory(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-        if (vkAllocateMemory(dev_, &ai, nullptr, &img.memory) != VK_SUCCESS) {
-            vkDestroyImage(dev_, img.image, nullptr);
-            return;
-        }
-        vkBindImageMemory(dev_, img.image, img.memory, 0);
+        if (ai.memoryTypeIndex == UINT32_MAX || vkAllocateMemory(dev_, &ai, nullptr, &img.memory) != VK_SUCCESS ||
+            vkBindImageMemory(dev_, img.image, img.memory, 0) != VK_SUCCESS)
+            return false;
         VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
         vi.image = img.image;
         vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
         vi.format = ii.format;
         vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, mips, 0, 1};
-        vkCreateImageView(dev_, &vi, nullptr, &img.view);
+        if (vkCreateImageView(dev_, &vi, nullptr, &img.view) != VK_SUCCESS) return false;
         img.w = uint32_t(w);
         img.h = uint32_t(h);
 
         Buffer staging;
-        if (!create_buffer(staging, rgba.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT)) return;
+        if (!create_buffer(staging, rgba.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT)) {
+            destroy_buffer(staging);
+            return false;
+        }
         memcpy(staging.mapped, rgba.data(), rgba.size());
-        vk_->run_once([&](VkCommandBuffer cmd) {
+        const bool filled = vk_->run_once([&](VkCommandBuffer cmd) {
             auto barrier = [&](uint32_t level, VkImageLayout from, VkImageLayout to) {
                 VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
                 b.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
@@ -1103,43 +1118,53 @@ void R3DRenderer::upload_slot(VkDescriptorSet set, uint32_t binding, VkSampler s
         });
         destroy_buffer(staging);
         img.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        return filled;
+    };
+    const bool ok = make();
+    if (!ok) {
+        fprintf(stderr, "[video] no room on the GPU for a %dx%d picture\n", w, h);
+        destroy_image(img);
+    }
 
-        VkDescriptorImageInfo info{sampler, img.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        VkWriteDescriptorSet wr{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-        wr.dstSet = set;
-        wr.dstBinding = binding;
-        wr.dstArrayElement = slot;
-        wr.descriptorCount = 1;
-        wr.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        wr.pImageInfo = &info;
-        if (replace) {   // the slot's previous picture is no longer needed
-            auto old = overlay_images_.find(slot);
-            if (old != overlay_images_.end()) {
-                vkDeviceWaitIdle(dev_);   // frames in flight may still read it
-                destroy_image(old->second);
-            }
-            vkUpdateDescriptorSets(dev_, 1, &wr, 0, nullptr);
-            overlay_images_[slot] = img;
-            return;
+    VkDescriptorImageInfo info{sampler, ok ? img.view : blank_color_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkWriteDescriptorSet wr{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    wr.dstSet = set;
+    wr.dstBinding = binding;
+    wr.dstArrayElement = slot;
+    wr.descriptorCount = 1;
+    wr.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    wr.pImageInfo = &info;
+    if (replace) {   // the slot's previous picture is no longer needed
+        auto old = overlay_images_.find(slot);
+        if (old != overlay_images_.end()) {
+            vkDeviceWaitIdle(dev_);   // frames in flight may still read it
+            destroy_image(old->second);
+            overlay_images_.erase(old);
         }
-        vkUpdateDescriptorSets(dev_, 1, &wr, 0, nullptr);
+        if (ok) overlay_images_[slot] = img;
+    } else if (ok) {
         replacements_.push_back(img);
     }
+    vkUpdateDescriptorSets(dev_, 1, &wr, 0, nullptr);
+    return ok;
 }
 
 void R3DRenderer::add_replacements(const std::vector<RgbaImage>& images) {
     for (const RgbaImage& src : images)
-        upload_slot(r3d_set_, 1, replace_sampler_, src.slot, src.w, src.h, src.rgba);
+        if (!upload_slot(r3d_set_, 1, replace_sampler_, src.slot, src.w, src.h, src.rgba))
+            failed_.push_back({src.slot, false, src.w, src.h});
 }
 
 void R3DRenderer::add_overlays(const std::vector<RgbaImage>& images) {
     for (const RgbaImage& src : images)
-        upload_slot(compose_set_, 3, overlay_sampler_, src.slot, src.w, src.h, src.rgba, true);
+        if (!upload_slot(compose_set_, 3, overlay_sampler_, src.slot, src.w, src.h, src.rgba, true))
+            failed_.push_back({src.slot, true, src.w, src.h});
 }
 
 void R3DRenderer::add_sky_pictures(const std::vector<RgbaImage>& images) {
     for (const RgbaImage& src : images)
-        upload_slot(compose_set_, 3, overlay_sampler_, src.slot, src.w, src.h, src.rgba, true);
+        if (!upload_slot(compose_set_, 3, overlay_sampler_, src.slot, src.w, src.h, src.rgba, true))
+            failed_.push_back({src.slot, true, src.w, src.h});
 }
 
 // The background layers continue beside the 4:3 area only while the 3D

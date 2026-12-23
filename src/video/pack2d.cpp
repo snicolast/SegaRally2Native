@@ -167,6 +167,24 @@ void Pack2D::vote_segments(const Entry& e, int index, const uint32_t* raw, int p
         }
 }
 
+void Pack2D::drop_slot(uint32_t slot) {
+    if (slot < first_slot_ || slot - first_slot_ >= slots_.size()) return;
+    SlotUse& u = slots_[slot - first_slot_];
+    if (u.entry < 0) return;
+    Entry& e = entries_[u.entry];
+    if (u.kind == 2) {   // the segment map: whole cells change instead
+        e.seg_slot = 0;
+        e.seg2d.clear();
+    } else if (u.kind == 1) {
+        e.lit_slot = 0;
+        e.lit.clear();
+    } else {
+        e.slot = 0;
+        e.failed = true;
+    }
+    u = {};
+}
+
 uint32_t Pack2D::take_slot(int entry, int kind) {
     // Pictures listed in this apply() or in the frames just before it may still
     // be drawn from their slot (frames in flight): those are never taken

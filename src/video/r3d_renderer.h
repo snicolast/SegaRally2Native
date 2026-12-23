@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include <string>
 #include <mutex>
@@ -92,6 +93,14 @@ public:
     // Backdrop replacement pictures, and with every set_layers which one each
     // back layer pixel shows (TileGen::SKY_COORDS_W x SKY_COORDS_H BGRA texels)
     void add_sky_pictures(const std::vector<RgbaImage>& images);
+    // The pictures of the three above that did not fit on the GPU since the last
+    // call: their slots show nothing, whoever gave them must stop using them
+    struct FailedPicture {
+        uint32_t slot;
+        bool overlay;   // add_overlays, add_sky_pictures (else add_replacements)
+        int w, h;
+    };
+    std::vector<FailedPicture> take_failed() { return std::exchange(failed_, {}); }
     void set_sky_coords(const uint32_t* coords);
 
     void record(VkCommandBuffer cmd, VkImageView target, VkExtent2D extent);
@@ -217,7 +226,9 @@ private:
     void update_atmosphere(const ScreenLayout& lay, uint32_t target_w, uint32_t target_h);
     bool back_layer_extended() const;
     void ensure_targets(uint32_t w, uint32_t h, uint32_t up_w, uint32_t up_h);
-    void upload_slot(VkDescriptorSet set, uint32_t binding, VkSampler sampler, uint32_t slot, int w, int h,
+    std::vector<FailedPicture> failed_;
+    // false: it did not fit, the slot shows a blank picture
+    bool upload_slot(VkDescriptorSet set, uint32_t binding, VkSampler sampler, uint32_t slot, int w, int h,
                      const std::vector<uint8_t>& rgba,
                      bool replace = false);   // replace: the slot's previous picture is freed
 

@@ -63,6 +63,9 @@ public:
     // Pictures loaded since the last call, to be uploaded by the renderer (a
     // reused slot comes again with its new picture, which replaces the old one)
     std::vector<RgbaImage> take_new_images();
+    // A picture that did not fit on the GPU (R3DRenderer::take_failed): not used
+    // again, the game's own cells are shown
+    void drop_slot(uint32_t slot);
 
 private:
     static inline uint32_t (*ram_reader_)(uint32_t) = nullptr;

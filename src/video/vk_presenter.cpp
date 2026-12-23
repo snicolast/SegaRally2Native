@@ -170,6 +170,21 @@ uint32_t VkPresenter::find_memory(uint32_t type_bits, VkMemoryPropertyFlags flag
     return UINT32_MAX;
 }
 
+VkPresenter::MemoryUse VkPresenter::memory_use() const {
+    VkPhysicalDeviceMemoryBudgetPropertiesEXT budget{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+    VkPhysicalDeviceMemoryProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
+    if (memory_budget_) props.pNext = &budget;
+    vkGetPhysicalDeviceMemoryProperties2(gpu_, &props);
+    VkDeviceSize total = 0, used = 0, may_use = 0;
+    for (uint32_t i = 0; i < props.memoryProperties.memoryHeapCount; i++) {
+        if (!(props.memoryProperties.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)) continue;
+        total += props.memoryProperties.memoryHeaps[i].size;
+        used += budget.heapUsage[i];
+        may_use += budget.heapBudget[i];
+    }
+    return {uint32_t(total >> 20), uint32_t(used >> 20), uint32_t(may_use >> 20)};
+}
+
 LRESULT CALLBACK VkPresenter::wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     auto* self = reinterpret_cast<VkPresenter*>(GetWindowLongPtrA(hwnd, GWLP_USERDATA));
     if (self && self->input_hook) {
@@ -520,6 +535,7 @@ bool VkPresenter::init(const char* title, int width, int height, bool with_ngx, 
         std::vector<VkExtensionProperties> avail(count);
         vkEnumerateDeviceExtensionProperties(gpu_, nullptr, &count, avail.data());
         int found = 0;
+        for (auto& a : avail) memory_budget_ |= !strcmp(a.extensionName, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
         for (auto& a : avail)
             found += !strcmp(a.extensionName, VK_KHR_PRESENT_ID_EXTENSION_NAME) ||
                      !strcmp(a.extensionName, VK_KHR_PRESENT_WAIT_EXTENSION_NAME);
@@ -821,7 +837,7 @@ bool VkPresenter::pump() {
     return !quit_;
 }
 
-void VkPresenter::run_once(const std::function<void(VkCommandBuffer)>& fn) {
+bool VkPresenter::run_once(const std::function<void(VkCommandBuffer)>& fn) {
     VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
     cai.commandPool = pool_;
     cai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
@@ -836,9 +852,11 @@ void VkPresenter::run_once(const std::function<void(VkCommandBuffer)>& fn) {
     VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     si.commandBufferCount = 1;
     si.pCommandBuffers = &cmd;
-    vkQueueSubmit(queue_, 1, &si, VK_NULL_HANDLE);
-    vkQueueWaitIdle(queue_);
+    VkResult r = vkQueueSubmit(queue_, 1, &si, VK_NULL_HANDLE);
+    if (r == VK_SUCCESS) r = vkQueueWaitIdle(queue_);
+    lost_ |= r == VK_ERROR_DEVICE_LOST;
     vkFreeCommandBuffers(device_, pool_, 1, &cmd);
+    return r == VK_SUCCESS;
 }
 
 void VkPresenter::frame(const RecordFn& record) {
@@ -908,7 +926,7 @@ void VkPresenter::frame(const RecordFn& record) {
     si.pCommandBuffers = &cmd_;
     si.signalSemaphoreCount = 1;
     si.pSignalSemaphores = &rendered_[index];
-    vkQueueSubmit(queue_, 1, &si, fence_);
+    lost_ |= vkQueueSubmit(queue_, 1, &si, fence_) == VK_ERROR_DEVICE_LOST;
 
     VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
     pi.waitSemaphoreCount = 1;

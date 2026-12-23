@@ -47,6 +47,9 @@ public:
 
     // Pictures loaded since the last call, to be uploaded by the renderer
     std::vector<RgbaImage> take_new_images();
+    // A picture that did not fit on the GPU (R3DRenderer::take_failed): not used
+    // again, the game's own backdrop is shown
+    void drop_slot(uint32_t slot);
 
 private:
     const Picture* load(uint64_t hash);

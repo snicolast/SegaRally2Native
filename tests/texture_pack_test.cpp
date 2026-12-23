@@ -74,6 +74,13 @@ static bool wait_for(F ready) {
     return false;
 }
 
+// A round of the main loop: the pictures that go to the GPU
+static void upload(TexturePack& pack, Shown& shown) {
+    RgbaImage img;
+    if (pack.take_loaded(img)) keep(shown, img);
+    for (const RgbaImage& i : pack.take_new_images()) keep(shown, i);
+}
+
 int main() {
     namespace fs = std::filesystem;
     const fs::path root = fs::temp_directory_path() / "sr2_texture_pack_test";
@@ -107,11 +114,13 @@ int main() {
         pack.init(dir, "", clean);
         pack.load_in_background();
         Shown shown;
-        for (int i = 0; i < CARS; i++) CHECK(pack.lookup(word(i), ram) == 0);
-        CHECK(pack.take_new_images().empty());
         RgbaImage img;
         CHECK(wait_for([&] {
-            if (pack.take_loaded(img)) keep(shown, img);
+            for (int i = 0; i < CARS; i++) {
+                const uint32_t slot = pack.lookup(word(i), ram);
+                upload(pack, shown);
+                CHECK(!slot || shown[slot] == i + 1);
+            }
             return shown.size() == size_t(CARS);
         }));
         CHECK(!pack.take_loaded(img));   // each one once
@@ -133,14 +142,11 @@ int main() {
         pack.init(dir, "", clean);
         put(ram, 4);
         pack.load_in_background();
-        CHECK(pack.lookup(word(4), ram) == 0);
         Shown shown;
-        RgbaImage img;
         uint32_t slot = 0;
         CHECK(wait_for([&] {
-            if (pack.take_loaded(img)) keep(shown, img);
             slot = pack.lookup(word(4), ram);
-            for (const RgbaImage& d : pack.take_new_images()) keep(shown, d);
+            upload(pack, shown);
             return slot != 0;
         }));
         CHECK(shown[slot & 0xFFFF] == 5 && shown[slot >> 16] == -1);
@@ -155,9 +161,34 @@ int main() {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         CHECK(!pack.take_loaded(img) && pack.lookup(word(0), ram) == 0);
         pack.set_use_files(true);
-        size_t n = 0;
-        CHECK(wait_for([&] { return (n += pack.take_loaded(img)) == size_t(CARS); }));
-        CHECK(pack.lookup(word(0), ram) != 0);
+        CHECK(wait_for([&] {
+            pack.take_loaded(img);
+            return pack.lookup(word(0), ram) != 0;
+        }));
+    }
+    {   // read before it is drawn: not handed over (no room taken on the GPU) until it is, then drawn at once
+        TexturePack pack;
+        pack.init(dir, "", clean);
+        pack.load_in_background();
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        RgbaImage img;
+        CHECK(!pack.take_loaded(img) && pack.take_new_images().empty());
+        Shown shown;
+        const uint32_t slot = pack.lookup(word(3), ram);
+        for (const RgbaImage& i : pack.take_new_images()) keep(shown, i);
+        CHECK(slot && shown.size() == 1 && shown[slot] == 4 && !pack.take_loaded(img));
+        put(ram, 3);   // mud: the dirt has no room on the GPU, the livery stays without it
+        const uint32_t muddy = pack.lookup(word(3), ram);
+        CHECK((muddy & 0xFFFF) == slot && muddy >> 16);
+        pack.take_new_images();
+        pack.drop_slot(muddy >> 16);
+        CHECK(pack.lookup(word(3), ram) == slot);
+        pack.drop_slot(slot);   // nor has the livery: the game's own texture, and not tried again
+        CHECK(pack.lookup(word(3), ram) == 0);
+        put(ram, -1);
+        CHECK(pack.lookup(word(3), ram) == 0 && pack.take_new_images().empty() && !pack.take_loaded(img));
+        const uint32_t other = pack.lookup(word(5), ram);   // (the others go on, in slots of their own)
+        CHECK(other && other != slot && other != muddy >> 16);
     }
     {   // a file that cannot be read: the game's own texture, and asked for no more
         snprintf(name, sizeof name, "/%016llx.png", (unsigned long long)hash_of(0));
@@ -167,10 +198,13 @@ int main() {
         TexturePack pack;
         pack.init(dir, "", clean);
         pack.load_in_background();
-        CHECK(pack.lookup(word(0), ram) == 0);
         RgbaImage img;
-        size_t n = 0;
-        CHECK(wait_for([&] { return (n += pack.take_loaded(img)) == size_t(CARS - 1); }));
+        Shown shown;
+        CHECK(wait_for([&] {
+            for (int i = 0; i < CARS; i++) pack.lookup(word(i), ram);
+            upload(pack, shown);
+            return shown.size() == size_t(CARS - 1);
+        }));
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
         CHECK(!pack.take_loaded(img) && pack.lookup(word(0), ram) == 0);
     }

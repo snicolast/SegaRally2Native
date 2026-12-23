@@ -130,6 +130,14 @@ const SkyPack::Picture* SkyPack::load(uint64_t hash) {
     return &pictures_[index];
 }
 
+void SkyPack::drop_slot(uint32_t slot) {
+    for (const Picture& p : pictures_)
+        if (p.slot == slot) {
+            available_.erase(p.hash);
+            loaded_.erase(p.hash);
+        }
+}
+
 std::vector<RgbaImage> SkyPack::take_new_images() {
     std::vector<RgbaImage> out;
     out.swap(pending_);

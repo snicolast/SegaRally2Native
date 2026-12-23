@@ -1730,6 +1730,15 @@ int main(int argc, char** argv) {
     const int queue_depth = getenv("LW_QUEUE") ? atoi(getenv("LW_QUEUE")) : 2;
     int queue_extra = 0;
     double went_out = 0, last_miss = -100;
+    // out/slow.log: the GPU, once a session, and how much of its memory is used (MB)
+    auto gpu_text = [&, told = false]() mutable {
+        const VkPresenter::MemoryUse m = presenter.memory_use();
+        std::string text;
+        if (!told) text = "GPU: " + presenter.device_name() + ", " + std::to_string(m.total) + " MB\n";
+        told = true;
+        if (m.budget) text += "    GPU memory " + std::to_string(m.used) + " of " + std::to_string(m.budget) + " MB; ";
+        return text;
+    };
     // out/slow.log: what each image's turn of this loop went on, from one
     // present call to the next, in seconds (the longest of each second is
     // written there: which part of the loop a stutter came from)
@@ -2448,12 +2457,24 @@ int main(int argc, char** argv) {
         }
         parts.input = qpc_seconds() - input_from;
         parts.vibration = g_vibration_seconds;
-        // A livery read in the background, one an image; never waiting for a scene being built
+        // A livery on screen just read in the background, one an image; never waiting for a scene being built
         if (std::unique_lock<std::mutex> lock(prep_mutex, std::try_to_lock); lock.owns_lock()) {
+            // Pictures the GPU had no room for: the game's own from now on
+            for (const R3DRenderer::FailedPicture& f : renderer.take_failed()) {
+                if (f.overlay) pack2d.drop_slot(f.slot), pack2d_back.drop_slot(f.slot), sky.drop_slot(f.slot);
+                else pack.drop_slot(f.slot);
+                disk_append("out/slow.log", gpu_text() + "no room on the GPU for a picture of " + std::to_string(f.w) + "x" +
+                                                std::to_string(f.h) + ", the game's own is used\n");
+            }
             std::vector<RgbaImage> livery(1);
             const bool ready = pack.take_loaded(livery[0]);
             lock.unlock();
             if (ready) renderer.add_replacements(livery);
+        }
+        static bool lost_told = false;
+        if (presenter.device_lost() && !lost_told) {
+            lost_told = true;
+            disk_append("out/slow.log", gpu_text() + "the GPU stopped working (device lost)\n");
         }
         photo_mode::update(presenter, renderer, frontend.active());
         // (the picture stands still, so it is redone here)
@@ -2795,7 +2816,7 @@ int main(int argc, char** argv) {
                             w.textures * 1000, w.gpu_wait * 1000, w.acquire * 1000, w.record * 1000, w.present * 1000,
                             other * 1000);
                     slow_text += line;
-                    disk_append("out/slow.log", std::move(slow_text));
+                    disk_append("out/slow.log", gpu_text() + slow_text);
                 }
                 g_build_worst_ms = 0;
                 g_tex_rows_second = 0;
