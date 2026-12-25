@@ -597,7 +597,21 @@ void texture_port_word(uint32_t w) {
 // immutable frame (unchanged pages are shared) and the texture FIFO collected
 // since the previous flush is applied to texture RAM.
 
+// The first 3D frame of a race is drawn before the game has put its camera in
+// place: 1.4 m too low, on the road, with a hole for the ground near it (issue
+// #248: a black arch, for as long as that picture stays on screen). The next
+// one is right
+static bool race_camera_not_set() {
+    static bool raced = false;
+    const bool before = raced;
+    raced = rd32(SEQUENCE) == 1 && rd32(PHASE) == 1 && rd32(RACE_RESULT) == 1;
+    return raced && !before;
+}
+
 void r3d_flush() {
+    // Not published: the picture before stays one more frame (the START!! card,
+    // faded to black). What it wrote goes with the next one, still marked as changed
+    if (race_camera_not_set()) return;
     auto state = std::make_shared<R3DFrameState>();
     state->flushed = state->time = qpc_seconds();
     state->vblank = g_frame;
