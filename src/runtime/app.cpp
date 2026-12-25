@@ -1070,6 +1070,15 @@ int main(int argc, char** argv) {
     static_assert(SkyPack::LAST_SLOT == Pack2D::MAX_SLOTS - 1, "the backdrops take the last slots");
     SkyPack sky;   // sky and other backdrops below the 3D image
     sky.init("textures/sky", g_opt.dump_textures ? "out/sky" : "");
+    // Read while the shaders compile and the menu is up, not in the race; with HD HUD on (or
+    // once it is turned on, compose_2d). A replayed snapshot waits for them, the same every time
+    auto read_2d_ahead = [&] {
+        if (!g_opt.replay.empty()) return;
+        pack2d.load_in_background();
+        pack2d_back.load_in_background();
+    };
+    if (!g_opt.classic_hud) read_2d_ahead();
+    if (g_opt.replay.empty()) sky.load_in_background();
     // Interpolation of the back layers (the sky): where each row's picture was
     // in the last two 2D frames composed, and the vblanks of the 2D frames
     // whose scroll is in sky_coords (the shift applies while the 3D goes
@@ -1350,6 +1359,7 @@ int main(int argc, char** argv) {
         // vector text and no 2D replacements (the race HUD's dials, gear box,
         // co-driver signs and countdown)
         const bool hd_hud = !g_opt.classic_hud;
+        if (hd_hud) read_2d_ahead();
         const TextHD* hd_text = hd_hud ? &text : nullptr;
         if (!hd_text) std::fill(out.text_cells.begin(), out.text_cells.end(), 0u);
         bool capture = capture_2d.exchange(false);

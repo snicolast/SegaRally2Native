@@ -12,12 +12,14 @@
 #pragma once
 #include <cstdint>
 #include <array>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include "image_io.h"
+#include "picture_reader.h"
 
 class Pack2D {
 public:
@@ -34,6 +36,11 @@ public:
     // of the one not shown for longest (its file is read again if it comes back)
     void init(const std::string& dir, uint32_t first_slot = 1, uint32_t last_slot = MAX_SLOTS - 1);
     bool empty() const { return entries_.empty(); }
+    // From now on the pictures are read by a thread of their own, all of them,
+    // starting at once (picture_reader.h); one shown before it is read is the
+    // game's own until then. They wait in memory until first shown. Without
+    // this call (a replayed snapshot) apply reads them itself. Again: nothing
+    void load_in_background();
     // How "when" lines read the game's RAM (none: those replacements never show)
     static void set_ram_reader(uint32_t (*read)(uint32_t addr)) { ram_reader_ = read; }
 
@@ -113,6 +120,12 @@ private:
         uint64_t shown = 0;
     };
     std::string dir_;
+    std::unique_ptr<PictureReader> reader_;   // load_in_background's
+    std::string path(const std::string& name) const { return dir_ + "/" + name + ".png"; }
+    static std::string seg_name(const Entry& e) { return e.lit_name.substr(0, e.lit_name.size() - 4) + "_seg"; }
+    // Its pictures not in a slot are all read (always without load_in_background)
+    bool pictures_ready(const Entry& e);
+    bool read_picture(const std::string& path, RgbaImage& img);
     uint32_t first_slot_ = 1, last_slot_ = MAX_SLOTS - 1;
     std::vector<Entry> entries_;
     std::vector<SlotUse> slots_;

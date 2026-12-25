@@ -12,12 +12,14 @@
 // layer everywhere else (the distance haze, the horizon colour).
 #pragma once
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
 #include "image_io.h"
+#include "picture_reader.h"
 
 class SkyPack {
 public:
@@ -29,6 +31,10 @@ public:
     // dir: folder with replacement PNGs; dump_dir: where every new backdrop
     // is written (empty = only on capture())
     void init(const std::string& dir, const std::string& dump_dir);
+    // From now on each backdrop is read by a thread of its own when first shown
+    // (picture_reader.h), the game's own drawn until then; not ahead, at up to
+    // 16 MB each. Without this call (a replayed snapshot) find reads it itself
+    void load_in_background();
     // Something to do: replacement files, or backdrops to save
     bool active() const { return !available_.empty() || !dump_dir_.empty() || capture_; }
     // Saves the backdrops of the next frame composed to out/sky
@@ -54,6 +60,7 @@ public:
 private:
     const Picture* load(uint64_t hash);
 
+    std::unique_ptr<PictureReader> reader_;   // load_in_background's
     std::string dir_, dump_dir_, capture_dir_;
     bool capture_ = false;
     std::unordered_map<uint64_t, uint64_t> hashes_;      // layer contents key -> picture hash

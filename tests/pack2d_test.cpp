@@ -4,10 +4,14 @@
 // the ones staying on screen keep theirs while the others come and go.
 // And a bar graph with a segment map, filled to each level: every cell with
 // segments is drawn from the voted level, whatever cell its segments end in.
+// And read by a thread of their own (issue #248): never waited for, the game's
+// own pixels until a picture is here, then the same as read on the spot.
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "image_io.h"
@@ -145,6 +149,79 @@ static void bar_graph_test(const std::string& dir) {
     std::filesystem::remove_all(dir);
 }
 
+template <class F>
+static bool wait_for(F ready) {
+    for (int i = 0; i < 1000; i++) {
+        if (ready()) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return false;
+}
+
+static void background_test(const std::string& dir) {
+    write_pack(dir);
+    std::vector<uint32_t> text_cells(TextHD::ROWS * TextHD::ROW_TEXELS);
+    {   // more pictures than slots: each comes, also when it lost its slot
+        Pack2D pack;
+        pack.init(dir, 1, 10);
+        pack.load_in_background();
+        for (int pass = 0; pass < 2; pass++)
+            for (int i = 0; i < SIGNS; i++)
+                CHECK(wait_for([&] {
+                    const std::vector<uint32_t> raw = screen({i});
+                    std::vector<uint32_t> target = raw;
+                    std::fill(text_cells.begin(), text_cells.end(), 0);
+                    const int active = pack.apply(target.data(), SCREEN_W, raw.data(), raw.data(), text_cells.data());
+                    const std::vector<RgbaImage> loaded = pack.take_new_images();
+                    if (active) return true;
+                    CHECK(loaded.empty() && target == raw);   // not here yet: the game's own, whole
+                    return false;
+                }));
+    }
+    {   // read ahead: there the first time it is shown; a file that cannot be read: the game's own
+        FILE* f = fopen((dir + "/p01.png").c_str(), "wb");
+        fputs("not a picture", f);
+        fclose(f);
+        Pack2D pack;
+        pack.init(dir, 1, 10);
+        pack.load_in_background();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+        CHECK(show(pack, {0}, text_cells)[0] != 0 && pack.take_new_images().size() == 1);
+        CHECK(show(pack, {1}, text_cells)[0] == 0 && pack.take_new_images().empty());
+    }
+    std::filesystem::remove_all(dir);
+    {   // a bar graph: its three pictures together or none
+        write_bar(dir);
+        Pack2D pack;
+        pack.init(dir, 1, 10);
+        pack.load_in_background();
+        const std::vector<uint32_t> raw = bar_screen(3);
+        CHECK(wait_for([&] {
+            std::vector<uint32_t> target = raw;
+            std::fill(text_cells.begin(), text_cells.end(), 0);
+            const int active = pack.apply(target.data(), SCREEN_W, raw.data(), raw.data(), text_cells.data());
+            CHECK(pack.take_new_images().size() == (active ? 3u : 0u));
+            return active == 1;
+        }));
+    }
+    std::filesystem::remove_all(dir);
+    {   // the reader: `prepare` runs on what was read, a missing file is told, once taken it is read again
+        std::filesystem::create_directories(dir);
+        const std::vector<uint8_t> png(4 * 4 * 4, 255);
+        png_save(dir + "/a.png", 4, 4, png.data());
+        PictureReader reader([](PictureReader::Picture& p) { p.low.assign(1, uint32_t(p.img.w)); });
+        for (int k = 0; k < 2; k++) {
+            CHECK(wait_for([&] { return reader.ready(dir + "/a.png"); }));
+            PictureReader::Picture p = reader.take(dir + "/a.png");
+            CHECK(p.ok && p.img.h == 4 && p.low.size() == 1 && p.low[0] == 4);
+        }
+        CHECK(wait_for([&] { return reader.ready(dir + "/none.png"); }));
+        CHECK(!reader.take(dir + "/none.png").ok);
+        for (int k = 0; k < 50; k++) reader.ask(dir + "/a.png"), reader.ask(dir + "/" + std::to_string(k));
+    }   // (and ends with files still to read)
+    std::filesystem::remove_all(dir);
+}
+
 int main() {
     const uint32_t first = 1, last = 27;   // the old foreground range, fewer slots than pictures
     std::string dir = (std::filesystem::temp_directory_path() / "sr2_pack2d_test").string();
@@ -199,6 +276,7 @@ int main() {
     }
     std::filesystem::remove_all(dir);
     bar_graph_test(dir + "_bar");
+    background_test(dir + "_background");
     if (g_failed) printf("%d check(s) failed\n", g_failed);
     else printf("pack2d: all checks passed\n");
     return g_failed ? 1 : 0;

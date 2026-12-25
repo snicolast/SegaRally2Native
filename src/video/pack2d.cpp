@@ -102,6 +102,35 @@ void Pack2D::init(const std::string& dir, uint32_t first_slot, uint32_t last_slo
     if (!entries_.empty()) printf("[2d] %zu 2D graphics replacements\n", entries_.size());
 }
 
+void Pack2D::load_in_background() {
+    if (reader_ || entries_.empty()) return;
+    reader_ = std::make_unique<PictureReader>();
+    for (const Entry& e : entries_) {
+        if (!e.slot && !e.failed) reader_->ask(path(e.name));
+        if (e.lit.empty() || e.lit_slot) continue;
+        reader_->ask(path(e.lit_name));
+        if (!e.seg_tried) reader_->ask(path(seg_name(e)));
+    }
+}
+
+bool Pack2D::pictures_ready(const Entry& e) {
+    if (!reader_) return true;
+    // (all asked for, not only the first one missing)
+    bool ready = e.slot || reader_->ready(path(e.name));
+    if (!e.lit.empty()) {
+        if (!e.lit_slot) ready &= reader_->ready(path(e.lit_name));
+        if (!e.seg_slot && (!e.seg_tried || !e.seg2d.empty())) ready &= reader_->ready(path(seg_name(e)));
+    }
+    return ready;
+}
+
+bool Pack2D::read_picture(const std::string& path, RgbaImage& img) {
+    if (!reader_) return png_load(path, img.w, img.h, img.rgba);
+    PictureReader::Picture p = reader_->take(path);
+    img = std::move(p.img);
+    return p.ok;
+}
+
 // Reference cells of `e` found unchanged with its top-left cell at (cx, cy)
 int Pack2D::matches(const Entry& e, int cx, int cy, int& total) const {
     int matched = 0;
@@ -292,9 +321,10 @@ int Pack2D::apply(uint32_t* target, int stride, const uint32_t* raw, const uint3
         Entry& e = *f.e;
         int ox = f.ox, oy = f.oy;
         const int index = int(&e - entries_.data());
+        if (!pictures_ready(e)) continue;   // being read: the game's own until then
         if (!e.slot) {
             RgbaImage img;
-            if (!png_load(dir_ + "/" + e.name + ".png", img.w, img.h, img.rgba)) {
+            if (!read_picture(path(e.name), img)) {
                 fprintf(stderr, "[2d] could not read %s/%s.png\n", dir_.c_str(), e.name.c_str());
                 e.failed = true;
                 continue;
@@ -307,7 +337,7 @@ int Pack2D::apply(uint32_t* target, int stride, const uint32_t* raw, const uint3
         mark_shown(e.slot);
         if (!e.lit.empty() && !e.lit_slot) {
             RgbaImage img;
-            if (!png_load(dir_ + "/" + e.lit_name + ".png", img.w, img.h, img.rgba)) {
+            if (!read_picture(path(e.lit_name), img)) {
                 fprintf(stderr, "[2d] could not read %s/%s.png\n", dir_.c_str(), e.lit_name.c_str());
                 e.lit.clear();
             } else {
@@ -320,10 +350,9 @@ int Pack2D::apply(uint32_t* target, int stride, const uint32_t* raw, const uint3
         if (e.lit_slot && !e.seg_slot && (!e.seg_tried || !e.seg2d.empty())) {
             // the segment map, if there is one (read again when its slot was reused)
             RgbaImage img;
-            std::string base = e.lit_name.substr(0, e.lit_name.size() - 4);
             bool first = !e.seg_tried;
             e.seg_tried = true;
-            if (png_load(dir_ + "/" + base + "_seg.png", img.w, img.h, img.rgba) && img.w > 0 && img.h > 0) {
+            if (read_picture(path(seg_name(e)), img) && img.w > 0 && img.h > 0) {
                 if (first) {
                     const int w = e.cw * 8, h = e.ch * 8;
                     e.seg2d.assign(size_t(w) * h, 0);

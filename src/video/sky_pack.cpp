@@ -27,6 +27,30 @@ void save_plane(const std::string& dir, uint64_t hash, const std::vector<uint32_
     png_save(dir + name, SkyPack::SIZE, SkyPack::SIZE, rgba.data());
     printf("[sky] backdrop saved to %s%s\n", dir.c_str(), name);
 }
+
+void reduce(PictureReader::Picture& p) {
+    // Reduction to the layer's own resolution: average of the source area
+    // behind each pixel, opaque where most of it is
+    constexpr int SIZE = SkyPack::SIZE;
+    p.low.assign(SIZE * SIZE, 0);
+    for (int y = 0; y < SIZE; y++) {
+        int y0 = y * p.img.h / SIZE, y1 = (std::max)(y0 + 1, (y + 1) * p.img.h / SIZE);
+        for (int x = 0; x < SIZE; x++) {
+            int x0 = x * p.img.w / SIZE, x1 = (std::max)(x0 + 1, (x + 1) * p.img.w / SIZE);
+            uint64_t sum[4] = {0, 0, 0, 0};
+            for (int sy = y0; sy < y1; sy++)
+                for (int sx = x0; sx < x1; sx++) {
+                    const uint8_t* s = &p.img.rgba[(size_t(sy) * p.img.w + sx) * 4];
+                    for (int c = 0; c < 3; c++) sum[c] += uint64_t(s[c]) * s[3];
+                    sum[3] += s[3];
+                }
+            uint32_t n = uint32_t((x1 - x0) * (y1 - y0));
+            if (sum[3] * 2 < uint64_t(n) * 255) continue;
+            p.low[y * SIZE + x] = 0xFF000000u | uint32_t(sum[0] / sum[3]) << 16 | uint32_t(sum[1] / sum[3]) << 8 |
+                                  uint32_t(sum[2] / sum[3]);
+        }
+    }
+}
 }  // namespace
 
 void SkyPack::init(const std::string& dir, const std::string& dump_dir) {
@@ -37,6 +61,10 @@ void SkyPack::init(const std::string& dir, const std::string& dump_dir) {
     list_hashes(dir, available_);
     if (!dump_dir_.empty()) list_hashes(dump_dir_, dumped_);   // already written by earlier runs
     if (!available_.empty()) printf("[sky] %zu backdrop replacements\n", available_.size());
+}
+
+void SkyPack::load_in_background() {
+    if (!reader_ && !available_.empty()) reader_ = std::make_unique<PictureReader>(reduce);
 }
 
 const SkyPack::Picture* SkyPack::find(const uint8_t* vram, int layer, bool four_bpp) {
@@ -84,38 +112,27 @@ const SkyPack::Picture* SkyPack::load(uint64_t hash) {
     }
     uint32_t slot = index < 0 ? LAST_SLOT + 1 : index < int(pictures_.size()) ? pictures_[index].slot
                                                                                 : FIRST_SLOT + uint32_t(index);
-    RgbaImage img;
     char name[32];
     snprintf(name, sizeof(name), "/%016llx.png", (unsigned long long)hash);
     if (index < 0) return nullptr;   // every slot is on screen this frame: the original stays
-    if (slot > LAST_SLOT || !png_load(dir_ + name, img.w, img.h, img.rgba)) {
+    if (reader_ && !reader_->ready(dir_ + name)) return nullptr;   // being read: the original until then
+    PictureReader::Picture read;
+    if (reader_) {
+        read = reader_->take(dir_ + name);
+    } else {
+        read.ok = png_load(dir_ + name, read.img.w, read.img.h, read.img.rgba);
+        if (read.ok) reduce(read);
+    }
+    RgbaImage& img = read.img;
+    if (slot > LAST_SLOT || !read.ok) {
         fprintf(stderr, "[sky] could not load %s%s\n", dir_.c_str(), name);
         available_.erase(hash);
         return nullptr;
     }
     img.slot = slot;
-    // Reduction to the layer's own resolution: average of the source area
-    // behind each pixel, opaque where most of it is
     Picture p;
     p.slot = slot;
-    p.low.resize(SIZE * SIZE);
-    for (int y = 0; y < SIZE; y++) {
-        int y0 = y * img.h / SIZE, y1 = (std::max)(y0 + 1, (y + 1) * img.h / SIZE);
-        for (int x = 0; x < SIZE; x++) {
-            int x0 = x * img.w / SIZE, x1 = (std::max)(x0 + 1, (x + 1) * img.w / SIZE);
-            uint64_t sum[4] = {0, 0, 0, 0};
-            for (int sy = y0; sy < y1; sy++)
-                for (int sx = x0; sx < x1; sx++) {
-                    const uint8_t* s = &img.rgba[(size_t(sy) * img.w + sx) * 4];
-                    for (int c = 0; c < 3; c++) sum[c] += uint64_t(s[c]) * s[3];
-                    sum[3] += s[3];
-                }
-            uint32_t n = uint32_t((x1 - x0) * (y1 - y0));
-            if (sum[3] * 2 < uint64_t(n) * 255) continue;
-            p.low[y * SIZE + x] = 0xFF000000u | uint32_t(sum[0] / sum[3]) << 16 | uint32_t(sum[1] / sum[3]) << 8 |
-                                  uint32_t(sum[2] / sum[3]);
-        }
-    }
+    p.low = std::move(read.low);
     printf("[sky] replacement %s%s (%dx%d)\n", dir_.c_str(), name, img.w, img.h);
     pending_.push_back(std::move(img));
     p.hash = hash;

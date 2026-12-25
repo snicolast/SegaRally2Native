@@ -201,6 +201,7 @@ add_library(sr2_video STATIC
     src/video/sky_pack.cpp
     src/video/text_hd.cpp
     src/video/image_io.cpp
+    src/video/picture_reader.cpp
     src/video/vk_presenter.cpp
     src/video/wait_picture.cpp
     src/video/ui_overlay.cpp
@@ -359,7 +360,7 @@ if(LW_TESTS)
     target_include_directories(achievements_csv_test PRIVATE ${ICONS_DIR})
     add_executable(disk_writer_test tests/disk_writer_test.cpp src/runtime/disk_writer.cpp)
     # HD HUD pictures: more different ones in a session than GPU slots
-    add_executable(pack2d_test tests/pack2d_test.cpp src/video/pack2d.cpp src/video/image_io.cpp)
+    add_executable(pack2d_test tests/pack2d_test.cpp src/video/pack2d.cpp src/video/picture_reader.cpp src/video/image_io.cpp)
     target_link_libraries(pack2d_test PRIVATE ole32 windowscodecs)
     # HD liveries read by a thread of their own
     add_executable(texture_pack_test tests/texture_pack_test.cpp src/video/texture_pack.cpp src/video/image_io.cpp
