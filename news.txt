@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[65] 26 December 2026
+- HD HUD: should no longer cause short freezes in races on hard disks, nor a black area at the start.
+
 [64] 24 December 2026
 - General stability improvements, mainly when the graphics card is low on memory.
 
