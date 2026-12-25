@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[66] 26 December 2026
+- FOREST: the replay after a practice race, black until now, should now be shown.
+
 [65] 26 December 2026
 - HD HUD: should no longer cause short freezes in races on hard disks, nor a black area at the start.
 
