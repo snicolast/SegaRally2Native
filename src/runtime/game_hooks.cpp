@@ -267,6 +267,73 @@ uint32_t sr2_course_id(uint32_t table, uint32_t offset) {
     return FOREST_COURSE;
 }
 
+// The replay after a practice race is five shots of the lap: 0x42990 records
+// the cars for 224 frames from each of five track points (table 0x13580C, a
+// list per course: point, 60), and 0x28C60 plays each one seen by a camera
+// that stands still by the road and turns with the car (table 0x134F90, 0x50
+// bytes a camera: +0x18 x, y, z, +0x3C the zoom: 0 none, 1 to 5 keeping
+// the car large in the picture, 1 whole and 5 filling it). Both tables have a list for DESERT, MOUNTAIN, SNOWY
+// and RIVIERA; FOREST (0x11664 gives it the fifth) took what comes after
+// them: a null list of points, so nothing was recorded, and 0x14 for its
+// cameras, so the replay was black.
+//
+// FOREST's own, placed as the other four courses' are (measured on their
+// track quads: 20-120 m on from where the recording starts, 1-20 m from the
+// middle of the track, 0.1-4.7 m above the ground): 70-120 m on, 9-15 m from
+// the middle, on the grass by the road, 1.2-2 m high, with nothing between
+// them and the car. The zooms are mixed as in the attract's replays; the two
+// shots with the headlights straight at the camera (125, 198) stay at 0 and
+// 1, where their glare does not fill the picture. In the fixed CROM's zeros, after the pace notes
+constexpr uint32_t FOREST_REPLAY_AT = 0x6FF200;
+struct ReplayShot { int point; float x, y, z; int zoom; };
+static const ReplayShot FOREST_SHOTS[] = {
+    {16, -4.41f, 3.75f, 360.23f, 5},   // the S after the start
+    {71, 258.63f, 19.91f, 315.74f, 2},   // the hairpin left (73-80)
+    {125, 847.77f, 13.94f, 123.38f, 0},   // right between the rocks
+    {198, 405.89f, 0.91f, 198.62f, 1},   // the long easy left
+    {228, 234.96f, 3.41f, -188.39f, 3},   // the right before the village
+};
+static bool forest_replay() {
+    constexpr uint32_t POINTS = FOREST_REPLAY_AT, CAMERAS = POINTS + 0x40, CAMERA = 0x50, COUNT = 5;
+    static_assert(sizeof FOREST_SHOTS / sizeof *FOREST_SHOTS == COUNT);
+    uint8_t lists[0x40 + COUNT * CAMERA] = {};
+    auto put = [&](uint32_t at, uint32_t v) {
+        for (int i = 0; i < 4; i++) lists[at + i] = uint8_t(v >> (24 - 8 * i));
+    };
+    auto put_float = [&](uint32_t at, float f) {
+        uint32_t v;
+        memcpy(&v, &f, 4);
+        put(at, v);
+    };
+    for (uint32_t i = 0; i < COUNT; i++) {
+        const ReplayShot& s = FOREST_SHOTS[i];
+        put(8 * i, uint32_t(s.point));
+        put(8 * i + 4, 60);   // as the others' (not read)
+        const uint32_t at = CAMERAS - POINTS + i * CAMERA;
+        put_float(at + 0x18, s.x);
+        put_float(at + 0x1C, s.y);
+        put_float(at + 0x20, s.z);
+        put(at + 0x3C, uint32_t(s.zoom));
+    }
+    if (g_crom.size() < POINTS + sizeof lists) return false;
+    uint8_t* rom = &g_crom[POINTS];
+    if (!memcmp(rom, lists, sizeof lists)) return true;   // done
+    for (size_t i = 0; i < sizeof lists; i++)
+        if (rom[i]) return false;   // only over zeros
+    memcpy(rom, lists, sizeof lists);
+    return true;
+}
+
+constexpr uint32_t REPLAY_FOREST = 4;   // FOREST's number in these tables
+uint32_t sr2_replay_points(uint32_t table, uint32_t offset) {
+    if (offset >> 2 == REPLAY_FOREST && forest_replay()) return 0xFF800000 + FOREST_REPLAY_AT;
+    return rd32(table + offset);
+}
+uint32_t sr2_replay_cameras(uint32_t table, uint32_t offset) {
+    if (offset >> 2 == REPLAY_FOREST && forest_replay()) return 0xFF800000 + FOREST_REPLAY_AT + 0x40;
+    return rd32(table + offset);
+}
+
 // The sounds of a course at the start of the race (table 0xF1674) and at the
 // goal (0xF16D4), 12 bytes a course: FOREST's are -1 (never filled in: the
 // sound board got 00 00 00 and rang for seconds). It takes MOUNTAIN's

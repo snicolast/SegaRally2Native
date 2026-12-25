@@ -78,6 +78,12 @@ _set([0x540C, 0x57E0, 0x5AE8], ["c.r[6] = sr2_card_palette(c.r[9], c.r[0]);"])
 # The race set-up: the card's course id, lwzx r0, r9, r0 (0xF1F20: 3, 2, 4, 5)
 _set([0x46AF8, 0x48480], ["c.r[0] = sr2_course_id(c.r[9], c.r[0]);"])
 
+# The replay after a practice race: the points where its five shots are
+# recorded (0x13580C) and their cameras (0x134F90), a list per course. Both
+# tables have the four courses only; FOREST's are in game_hooks.cpp
+_set([0x42C58], ["c.r[9] = sr2_replay_points(c.r[9], c.r[0]);"])       # lwzx r9, r9, r0
+_set([0x28CD4], ["c.r[0] = sr2_replay_cameras(c.r[9], c.r[0]);"])      # lwzx r0, r9, r0
+
 # FOREST's sounds at the start of the race (0xF1674: now, later, frames
 # between) and at the goal (0xF16D4) were never filled in (-1: the sound
 # board gets 00 00 00 and rings a bell for seconds): MOUNTAIN's, the course

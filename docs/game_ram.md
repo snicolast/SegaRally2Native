@@ -139,6 +139,23 @@ fn_0003E5C8 finds the next note at the start (index +0xC4, its point +0xC8),
 fn_0003E68C calls it. FOREST's list (0xE5090) has only the end: game_hooks.cpp
 writes FOREST its own and points its structure there.
 
+### Practice replay
+
+Phase 3 after a practice race plays five shots a lap. fn_00042990 records the
+cars for 224 frames (one in four, 0x80 bytes a car, from 0x235268: 0x32000 a
+lap, 0x5000 a shot) from each of five track points; fn_00028C60 plays each
+shot back seen by its camera. Both take a list by the course's number in
+fn_00011664 (0 Desert, 1 Mountain, 2 Snowy, 3 Riviera, 4 FOREST):
+
+| Table | Meaning |
+|---|---|
+| 0x13580C | the points: 5 x (track point, 60) |
+| 0x134F90 | the cameras: 5 x 0x50 bytes, +0x18 x, y, z, +0x3C zoom (0 none, 1-5 keeping the car large: 0xEA6F8 + 4 x zoom, 5 the closest) |
+
+Neither has a fifth entry, so FOREST's replay was black: game_hooks.cpp gives
+it its own lists. The championship's tables (four shots) are 0x13575C and
+0x134940. The attract's cameras are others: 0x13689C.
+
 ## Finish, stage cleared, time up, championship result
 
 Confirmed sequence for each championship stage (forced runs, every 30 frames):
