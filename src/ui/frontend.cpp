@@ -141,7 +141,7 @@ const Frontend::OptionTab Frontend::OPTION_TABS[] = {
     {OPT_BLOOM, LIGHTING_TAB}, {OPT_HAZE, LIGHTING_TAB}, {OPT_SPEED_BLUR, LIGHTING_TAB},
     {OPT_RT, LIGHTING_TAB, L"RAY TRACING"}, {OPT_REFLECT, LIGHTING_TAB}, {OPT_GI, LIGHTING_TAB},
     {OPT_OBJECTS, LIGHTING_TAB, L"WORLD"},
-    {OPT_DUST, LIGHTING_TAB, L"ARCADE ART"}, {OPT_HUD, LIGHTING_TAB}, {OPT_LIVERIES, LIGHTING_TAB},
+    {OPT_DUST, LIGHTING_TAB, L"ARCADE ART"}, {OPT_RAIN, LIGHTING_TAB}, {OPT_HUD, LIGHTING_TAB}, {OPT_LIVERIES, LIGHTING_TAB},
     {OPT_VOLUME, AUDIO_TAB, L"VOLUME"}, {OPT_MUSIC, AUDIO_TAB}, {OPT_MENU_MUSIC, AUDIO_TAB},
     {OPT_SPEAKERS, AUDIO_TAB, L"SOUND"}, {OPT_REAR, AUDIO_TAB}, {OPT_SAMPLES, AUDIO_TAB},
     {OPT_CONNECTED, CONTROLS_TAB, L"DEVICES"},
@@ -385,6 +385,11 @@ std::vector<Frontend::Item> Frontend::items() const {
                  !rt_available ? L"Needs a graphics card with ray tracing (NVIDIA RTX 20, AMD RX 6000 or newer)"
                                : GI_HINTS[settings.gi ? 1 : 0],
                  rt_available},
+                {OPT_RAIN, L"RAIN (FOREST)", settings.rain && !versus ? L"ENHANCED" : L"ORIGINAL",
+                 versus ? L"The game's own few drops (ENHANCED is not for 2 PLAYERS: each half would have a storm of its own)"
+                 : settings.rain ? L"A storm that builds up: dark clouds, rain, puddles, lightning and thunder, and drops on the glass in the driver's view"
+                               : L"The game's own few drops",
+                 !versus},
                 {OPT_DUST, L"DUST", settings.dust ? L"ENHANCED" : L"ORIGINAL",
                  settings.dust ? L"Clouds of dust that billow and hang over the road, and stones thrown up by the wheels"
                                : L"The arcade's own flat fans of dust behind the wheels"},
@@ -696,6 +701,7 @@ void Frontend::activate(const Item& it, int dir) {
     case OPT_REFLECT: settings.reflections = !settings.reflections; push(Action::SettingsChanged); break;
     case OPT_GI: settings.gi = settings.gi ? 0 : 1; push(Action::SettingsChanged); break;
     case OPT_DUST: settings.dust = !settings.dust; push(Action::SettingsChanged); break;
+    case OPT_RAIN: settings.rain = !settings.rain; push(Action::SettingsChanged); break;
     case OPT_OBJECTS:   // 100..250 m in steps of 50; past either end it starts again from the other
         settings.object_distance = 100 + (settings.object_distance - 100 + 50 * dir + 200) % 200;
         push(Action::SettingsChanged);
@@ -1343,6 +1349,7 @@ bool Frontend::first_value(Id id) {
     case OPT_REFLECT: s.reflections = true; break;
     case OPT_GI: s.gi = 1; break;
     case OPT_DUST: s.dust = true; break;
+    case OPT_RAIN: s.rain = true; break;
     case OPT_OBJECTS: s.object_distance = 100; break;
     case OPT_SAT: s.saturation = 0; break;
     case OPT_GAMMA: s.gamma = 50; break;

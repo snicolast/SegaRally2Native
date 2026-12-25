@@ -46,11 +46,13 @@
 #include "stats.h"
 #include "wheel.h"
 #include "../audio/sound_board.h"
+#include "../audio/storm_sound.h"
 #include "../ui/achievement_toast.h"
 #include "../ui/frontend.h"
 #include "../ui/menu_music.h"
 #include "../video/pack2d.h"
 #include "../video/r3d_dust.h"
+#include "../video/r3d_rain.h"
 #include "../video/r3d_renderer.h"
 #include "../video/r3d_scene.h"
 #include "../video/r3d_screen.h"
@@ -380,6 +382,7 @@ static void apply_picture_options(R3DRenderer& renderer, const Options& o) {
     renderer.set_reflections(o.reflections);
     renderer.set_global_illumination(o.gi);
     r3d_set_sr2_dust(o.dust);
+    r3d_set_sr2_rain(o.rain && !o.player);   // (a versus is two programs: each would have a storm of its own)
     renderer.set_sharpen(o.sharpen ? 0.5f : 0.0f);
 }
 
@@ -1991,6 +1994,8 @@ int main(int argc, char** argv) {
             g_opt.object_distance = s.object_distance;   // the game thread's next frame (game_hooks.cpp)
             g_opt.sharpen = s.sharpen;
             g_opt.speed_blur = SPEED_BLUR_STRENGTH[s.speed_blur];
+            g_opt.rain = s.rain;
+            r3d_set_sr2_rain(s.rain && !g_opt.player);
             if (g_opt.classic_hud != !s.hd_hud) {
                 g_opt.classic_hud = !s.hd_hud;
                 shown = ~0ull;   // compose the 2D layer again even while the game stands still
@@ -2221,20 +2226,24 @@ int main(int argc, char** argv) {
             if (!frontend.active()) pad_in_menu = false;   // a menu opened later starts with the mouse
             {   // the menus' music: over the backdrop, not over a paused game nor during the splash
                 static MenuMusic& music = *new MenuMusic;   // never destroyed: the audio thread reads it to the end
+                static StormSound& storm = *new StormSound;   // (nor this: RAIN: ENHANCED)
                 static bool music_tried = false;
                 static double music_time = qpc_seconds();
                 if (!music_tried) {
                     music_tried = true;
-                    if (music.open())
-                        g_audio.set_extra([](void* m, float* out, size_t frames, int channels, int rate) {
-                            static_cast<MenuMusic*>(m)->mix(out, frames, channels, rate);
-                        }, &music);
+                    music.open();   // (without a file it adds nothing)
+                    g_audio.set_extra([](void* m, float* out, size_t frames, int channels, int rate) {
+                        static_cast<MenuMusic*>(m)->mix(out, frames, channels, rate);
+                        storm.mix(out, frames, channels, rate);
+                    }, &music);
                 }
                 double t = qpc_seconds();
                 music.update(frontend.active() && !frontend.over_game() && !frontend.splash() && !frontend.starting &&
                                  frontend.settings.menu_music,
                              frontend.settings.music, t - music_time);
                 music_time = t;
+                storm.update(r3d_sr2_rain_level(), float(frontend.settings.volume) / 10.0f, !frontend.active());
+                for (R3DThunder th; r3d_sr2_take_thunder(th);) storm.thunder(th.distance, th.pan);
             }
             presenter.set_cursor_visible(frontend.active() && !pad_in_menu && !frontend.splash());
             static const bool menu_pad = getenv("SR2_MENU_PAD") != nullptr;   // debugging aid: the gamepad's key help
@@ -2464,6 +2473,13 @@ int main(int argc, char** argv) {
             t = t * t * (3.0f - 2.0f * t);
             amount += (t - amount) * std::min(1.0f, dt / 0.4f);
             renderer.set_speed_blur(g_opt.speed_blur * amount);
+            // RAIN: drops on the glass in the driver's view, while the race runs
+            const bool driver = !g_in_attract && rd32(game_ram::SEQUENCE) == 1 && rd32(game_ram::PHASE) == 1 &&
+                                rd32(game_ram::SELECT_STEP) == 17 && rd32(game_ram::RACE_RESULT) == 1 && rd32(game_ram::G_VIEW) == 0xC9;
+            const uint32_t speed_bits = rd32(game_ram::SPEED);
+            float speed;
+            memcpy(&speed, &speed_bits, 4);
+            renderer.set_rain_lens(driver, std::isfinite(speed) ? std::clamp(speed, 0.0f, 100.0f) : 0.0f, g_menu_open ? 0.0f : dt);
         }
         parts.input = qpc_seconds() - input_from;
         parts.vibration = g_vibration_seconds;

@@ -19,6 +19,7 @@ layout(set = 0, binding = 6) uniform sampler2D text_cells;
 layout(set = 1, binding = 0) uniform sampler2D bloom;   // blurred glow of luminous surfaces (bloom.frag)
 layout(set = 0, binding = 7) uniform sampler2D scene3d_alpha;   // alpha of the 3D image, in red
 layout(set = 0, binding = 9) uniform sampler2D sky_coords;   // backdrop replacements (sky_pack.h, tilegen.h)
+layout(set = 0, binding = 10) uniform sampler2D lens_map;   // the drops on the glass (rain_lens.h)
 layout(set = 1, binding = 2) uniform sampler2D diffusion;   // the picture behind the HUD, blurred (bloom.frag)
 layout(set = 1, binding = 1) uniform sampler2D exposure_log;   // 1x1: average log brightness of the 3D image, eased
 layout(set = 1, binding = 3) uniform sampler2D bloom_tight;   // the same glow, blurred only a little (halos)
@@ -80,6 +81,15 @@ vec4 speed_blur(vec2 p, vec4 s) {
         sum += vec4(textureLod(scene3d, q, 0.0).rgb, textureLod(scene3d_alpha, q, 0.0).r);
     }
     return sum / 9.0;
+}
+
+// ---- RAIN: ENHANCED, the drops on the glass (rain_lens.h) --------------------
+
+// How much of a drop is here; across: from its middle (0) to its rim (1)
+float glass_drop(vec2 p, out vec2 across) {
+    vec4 m = textureLod(lens_map, p, 0.0);
+    across = (m.rg * 255.0 - 128.0) / 127.0;
+    return smoothstep(0.24, 0.40, m.b) * off_the_dial(p);
 }
 
 // ---- xBR-lv2 ---------------------------------------------------------------
@@ -422,15 +432,32 @@ void main() {
     vec3 c = vec3(0.0);
     if (p.x >= 0.0 && p.y >= 0.0 && p.x <= 1.0 && p.y <= 1.0) {
         // FXAA: the 3D image (and its alpha, premultiplied alike) sampled across the edges
-        vec2 pf = pc.sharpen.y > 0.5 ? fxaa(p) : p;
+        // Drops on the glass: each a small lens that shows the view upside down
+        // (the finished picture only, not the glow's and the other reduced passes)
+        float drop = 0.0;
+        vec2 across = vec2(0.0), seen = p;
+        if (atm.lens.x > 0.0 && pc.sky.y == 0.0 && pc.sky.w < 0.5) {
+            drop = glass_drop(p, across) * atm.lens.x;
+            seen = clamp(p - across * vec2(1.0 / pc.motion.z, 1.0) * 0.20 * drop, vec2(0.002), vec2(0.998));
+        }
+        vec2 pf = pc.sharpen.y > 0.5 && drop <= 0.0 ? fxaa(p) : seen;
         vec4 s = texture(scene3d, pf);
         // With DLAA the alpha comes from its own anti-aliasing pass, steady
         // from frame to frame like the colour
         s.a = texture(scene3d_alpha, pf).r;
+        if (drop > 0.0) {   // (much of the view in a few pixels: several taps, or it would shimmer)
+            vec4 sum = s;
+            for (int i = 0; i < 8; i++) {
+                float turn = 2.399963 * float(i) + 0.4;
+                vec2 at = clamp(seen + vec2(cos(turn) / pc.motion.z, sin(turn)) * 0.0045 * sqrt(float(i) + 1.0) * drop, vec2(0.0), vec2(1.0));
+                sum += vec4(textureLod(scene3d, at, 0.0).rgb, textureLod(scene3d_alpha, at, 0.0).r);
+            }
+            s = sum / 9.0;
+        }
         // Sharpening (SHARPEN), contrast adaptive like AMD's CAS: detail comes
         // back after the anti-aliasing and the diffusion, flat areas and
         // strong edges are left alone (no halos); not on the edges FXAA smoothed
-        if (pc.sharpen.x > 0.0 && s.a > 0.0 && pf == p) {
+        if (pc.sharpen.x > 0.0 && s.a > 0.0 && pf == p && drop <= 0.0) {
             vec2 t = 1.0 / vec2(textureSize(scene3d, 0));
             vec3 a = texture(scene3d, p - vec2(0.0, t.y)).rgb, b = texture(scene3d, p - vec2(t.x, 0.0)).rgb;
             vec3 d = texture(scene3d, p + vec2(t.x, 0.0)).rgb, e = texture(scene3d, p + vec2(0.0, t.y)).rgb;
@@ -440,7 +467,7 @@ void main() {
             s.rgb = max((a + b + d + e) * w + s.rgb, 0.0) / (1.0 + 4.0 * w);
         }
         // (the finished picture only, not the glow's and the other reduced passes)
-        if (pc.motion.y > 0.0 && pc.sky.y == 0.0 && pc.sky.w < 0.5) s = speed_blur(p, s);
+        if (pc.motion.y > 0.0 && pc.sky.y == 0.0 && pc.sky.w < 0.5 && drop < 0.5) s = speed_blur(p, s);
         if (pc.hud.y > 0.5 && s.a > 0.0) {   // HDR lighting: exposure and tone curve (premultiplied)
             vec3 lit = s.rgb / max(s.a, 1e-4) * exposure();
             s.rgb = tone_curve(lit) * s.a;
@@ -448,7 +475,8 @@ void main() {
         vec2 q = vec2((p.x - pc.layer2d.x) / pc.layer2d.y, p.y);
         // The back layers (sky) were drawn wider than the screen; beyond that
         // and for the front layers a column near the edge is repeated (SIDE_COLUMN)
-        vec2 qb = vec2((q.x * float(SIZE_2D.x) + float(BACK_MARGIN)) / float(SIZE_BACK.x), q.y);
+        vec2 q_seen = vec2((seen.x - pc.layer2d.x) / pc.layer2d.y, seen.y);
+        vec2 qb = vec2((q_seen.x * float(SIZE_2D.x) + float(BACK_MARGIN)) / float(SIZE_BACK.x), q_seen.y);
         // Between game frames the back layers (sky) go part of the way back to
         // where they were, like the 3D image in front of them
         if (pc.motion.x > 0.0) {
@@ -464,7 +492,8 @@ void main() {
         else if (q.x > 1.0) q.x = 1.0 - SIDE_COLUMN / 496.0;
         else q.x = clamp(q.x, 0.5 / 496.0, 1.0 - 0.5 / 496.0);
         bool inside_43 = p.x >= pc.layer2d.x && p.x <= pc.layer2d.x + pc.layer2d.y;
-        vec2 sky_dx = dFdx(qb * vec2(SIZE_BACK)) / 512.0, sky_dy = dFdy(qb * vec2(SIZE_BACK)) / 512.0;
+        vec2 q_whole = vec2((p.x - pc.layer2d.x) / pc.layer2d.y, p.y) * vec2(SIZE_2D);   // (without the drops' jumps)
+        vec2 sky_dx = dFdx(q_whole) / 512.0, sky_dy = dFdy(q_whole) / 512.0;
         vec4 back = vec4(0.0);
         if (pc.hud.w > 0.5 || inside_43) {
             back = layer(layer2d_back, qb, SIZE_BACK);
@@ -575,12 +604,18 @@ void main() {
             // and only a bright scene loses the part its surroundings share
             float dark = 0.35 * (1.0 - smoothstep(0.04, 0.25, average));
             vec3 around = texture(diffusion, p).rgb * (1.0 - dark);
-            vec3 cut = vec3(0.5 * average) + 0.7 * around;
+            // (a lightning, RAIN: brighter than any sky it lights up: its glow is not held back)
+            float bolt = smoothstep(0.0, 0.30, atm.bolt.z);
+            vec3 cut = (vec3(0.5 * average) + 0.7 * around) * (1.0 - 0.9 * bolt);
             vec3 wide = max(texture(bloom, p).rgb - cut, vec3(0.0));
             // ... and a tight halo hugging lasers, engines and explosions,
             // the coloured glow of the films, strongest in the dark of space
             vec3 tight = max(texture(bloom_tight, p).rgb - cut, vec3(0.0));
-            c += (wide * 0.5 * (1.0 + dark) + tight * (0.3 + 1.7 * dark)) * bloom_strength;
+            c += (wide * 0.5 * (1.0 + dark) + tight * (0.3 + 1.7 * dark)) * mix(bloom_strength, 1.6, bolt);
+            // (its own glow: the same at any level of BLOOM, but OFF)
+            // White at the bolt, blue farther out, and never a flat white patch
+            vec3 halo = (wide * 6.0 + tight * 2.2) * bolt;
+            c = mix(c, 1.0 - (1.0 - min(c, vec3(1.0))) * exp(-halo * vec3(0.72, 0.90, 1.25)), bolt);
         }
         // Sega Rally 2's stages: a little more contrast (a gentle S-curve about
         // the mid-tones). The haze, the diffusion and the lifted shadows of
@@ -591,6 +626,12 @@ void main() {
             vec3 s_curve = clamp(c, 0.0, 1.0);
             s_curve = s_curve * s_curve * (3.0 - 2.0 * s_curve);
             c = mix(c, s_curve, 0.22);
+        }
+        if (drop > 0.0) {   // the glass drops' own light: a dark rim, the sky's glint
+            float rim = length(across);
+            c *= 1.0 + drop * (0.22 - 0.46 * smoothstep(0.60, 1.10, rim));
+            float glint = smoothstep(0.34, 0.05, length(across - vec2(-0.30, -0.42)));
+            c += drop * glint * (0.16 * (0.4 + dot(c, vec3(0.333))) + 0.5 * atm.rain.z);
         }
         // 2D replacement pictures of the foreground: above the 3D image, below
         // what changed in the 2D layer

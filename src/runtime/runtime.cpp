@@ -40,6 +40,7 @@
 #include "../audio/audio_out.h"
 #include "../audio/sound_board.h"
 #include "../video/r3d_dust.h"
+#include "../video/r3d_rain.h"
 #include "../video/r3d_state.h"
 #include "stats.h"
 #include "telemetry.h"
@@ -1683,6 +1684,12 @@ void rt_event(Ctx& c) {
             // The course of the race being run (round = course id + 6 x kind: championship,
             // practice, attract; docs/game_ram.md): 5 is SWEDISH, the Snowy course
             r3d_set_sr2_snowy(int32_t(rd32(G_ROUND)) % 6 == 5);
+            {   // RAIN: a new course, or a race not yet started, begins dry
+                static int32_t round = -1, result = -1;
+                int32_t now_round = int32_t(rd32(G_ROUND)), now_result = int32_t(rd32(game_ram::RACE_RESULT));
+                if (now_round != round || (now_result == 0 && result != 0)) r3d_sr2_rain_new_race();
+                round = now_round, result = now_result;
+            }
             video_snapshot();
             bool boot_done = g_arcade_entry ? arcade_entry_frame()
                              : g_versus_entry ? versus_entry_frame()

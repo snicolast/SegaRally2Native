@@ -67,6 +67,7 @@ struct Options {
                                      // objects (spectators, cameramen, signs, cones...) are put in the
                                      // scene from; the arcade's is 100 (game_hooks.cpp)
     bool sharpen = true;             // --no-sharpen: no sharpening of the 3D image
+    bool rain = true;                // --classic-rain: the game's own drops on FOREST
     float speed_blur = 0;            // SPEED BLUR: how much the sides of the picture blur at speed (0 = off)
     bool soft = true;                // --no-soft: hard edges where translucent effects meet geometry
     bool shadows = true;             // --no-shadows: no sun shadows

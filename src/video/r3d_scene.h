@@ -124,6 +124,16 @@ struct R3DScene {
     bool backs_packed = false;   // pack_backs has run on them (PHOTO MODE)
     uint64_t frame = 0;
     size_t polygons = 0;
+    // RAIN: ENHANCED (r3d_rain.cpp; the shaders' atm.rain and atm.bolt): how hard it
+    // rains, how wet the ground is, the lightning's light, seconds of rain; and the
+    // lightning: its direction in the world (x, z), brightness (0: too far to see), shape
+    float rain[4] = {0, 0, 0, 0}, bolt[4] = {0, 1, 0, 0};
+    // ... and its clouds: how far over the sky they have come, how much of the sun they
+    // hide, the side of the world they come from (x, z)
+    float storm[4] = {0, 0, 0, 1};
+    // ... and the nearest cars in view space, the frame before and now, three each: where
+    // the bodywork is (w: 1), its x (across) and its y axis (up); the drops on it are fixed to it
+    float wet_car[2][48] = {};
     size_t moving = 0;   // vertices whose position changed since the previous frame
     // Viewport v's projection at t (smooth motion), its lens blended from the
     // previous frame's to now's. A camera that zooms every frame (the

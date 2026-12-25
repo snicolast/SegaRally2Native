@@ -63,6 +63,7 @@ void FrontendSettings::load(const char* path, const char* section) {
         } else if (k == "dlss_model") dlss_model = v == "k" ? 1 : v == "m" ? 2 : v == "l" ? 3 : 0;
         else if (k == "haze") haze = on;
         else if (k == "bloom") bloom = v == "low" ? 1 : v == "medium" ? 2 : v == "high" ? 3 : on ? 2 : 0;
+        else if (k == "rain") rain = v != "original" && v != "0";
         else if (k == "speed_blur") speed_blur = v == "low" ? 1 : v == "medium" ? 2 : v == "high" ? 3 : on ? 2 : 0;
         else if (k == "ao") ao = on;
         else if (k == "sun") sun = on;
@@ -144,6 +145,8 @@ std::string FrontendSettings::text(bool section) const {
     out += buf;
     snprintf(buf, sizeof(buf), "rt_reflections = %d\nglobal_illumination = %s\ndust = %s\ndifficulty = %s\nhd_liveries = %d\ntrigger_rumble = %d\nobject_distance = %d\nspeed_blur = %s\n", reflections, gi ? "low" : "off", dust ? "enhanced" : "original", DIFFICULTY_KEYS[std::clamp(difficulty, 0, 4)], hd_liveries, trigger_rumble, object_distance, BLOOM[speed_blur]);
     out += buf;
+    snprintf(buf, sizeof(buf), "rain = %s\n", rain ? "enhanced" : "original");
+    out += buf;
     snprintf(buf, sizeof(buf), "stick_dead_zone = %d\nsteering_sensitivity = %d\ntrigger_dead_zone = %d\ntrigger_sensitivity = %d\n",
              stick_dead, steer_sens, trigger_dead, trigger_sens);
     out += buf;
@@ -182,6 +185,7 @@ void FrontendSettings::arcade_base() {
     sun = shadows = hdr = ao = haze = soft = sharpen = false;
     car_probes = car_shadows = false;     // the cars lit as the game lights them, shade or not
     bloom = speed_blur = 0;
+    rain = false;
     saturation = gamma = 100;
     cubic_samples = false;                // SAMPLE QUALITY ORIGINAL: the sound chip's own interpolation
     aspect = 4;                           // the cabinet's 4:3 screen

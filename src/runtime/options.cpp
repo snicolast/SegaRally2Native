@@ -122,6 +122,7 @@ const std::vector<Entry>& table() {
         custom("--gi", "off|on", "global illumination: the sun's light bounced off the scenery (ray traced; on by default)", false,
                [](Options& o, const char* v) { o.gi = strcmp(v, "off") == 0 || strcmp(v, "0") == 0 ? 0 : 1; }),
         custom("--no-gi", nullptr, "no global illumination (as --gi off)", false, [](Options& o, const char*) { o.gi = 0; }),
+        off("--classic-rain", &Options::rain, "FOREST's rain as the game draws it"),
         off("--classic-dust", &Options::dust, "the arcade's flat fans of dust behind the wheels, no particles"),
         num("--object-distance", &Options::object_distance,
             "metres ahead the spectators, cameramen, signs... appear from (250; 100 = original)"),

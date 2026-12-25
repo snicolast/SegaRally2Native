@@ -66,6 +66,14 @@ struct AtmosphereUniform {
     float car_shadow[4];
     float cam0[4];   // PHOTO MODE's free camera (r3d.vert)
     float cam1[4];
+    float ssr[4];       // RAIN, reflections on what is wet (r3d.frag): x there is an image before;
+    float ssr_lens[4];  // its world's projection (0, 5, 8, 9)
+    float ssr_rect[4];  // and place, in pixels
+    float rain[4];      // RAIN: ENHANCED (R3DScene::rain, bolt)
+    float bolt[4];
+    float storm[4];
+    float wet_car[48];  // ... the wet cars (R3DScene::wet_car)
+    float lens[4];      // ... x: how much of the drops on the glass shows (rain_lens.h)
 };
 
 // The cars, stands and poles are a few units big, so the map covers little
@@ -228,6 +236,8 @@ bool R3DRenderer::init(VkPresenter& vk, float supersample, int msaa, int aniso, 
     if (!create_image(sky_coords_, TileGen::SKY_COORDS_W, TileGen::SKY_COORDS_H, VK_FORMAT_B8G8R8A8_UNORM, sampled,
                       VK_IMAGE_ASPECT_COLOR_BIT))
         return false;
+    if (!create_image(lens_map_, RainLens::W, RainLens::H, VK_FORMAT_R8G8B8A8_UNORM, sampled, VK_IMAGE_ASPECT_COLOR_BIT)) return false;
+    if (!create_buffer(lens_staging_, size_t(RainLens::W) * RainLens::H * 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT)) return false;
     if (!create_buffer(layer_staging_, (BACK_W + SCREEN_W) * SCREEN_H * 4 + TEXT_CELLS_BYTES + SKY_COORDS_BYTES,
                        VK_BUFFER_USAGE_TRANSFER_SRC_BIT))
         return false;
@@ -266,7 +276,7 @@ bool R3DRenderer::init(VkPresenter& vk, float supersample, int msaa, int aniso, 
         transition(cmd, exposure_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         VkClearColorValue zero{};
         VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        for (Image* img : {&texture_ram_, &back_, &front_, &text_cells_, &sky_coords_, &blank_color_}) {
+        for (Image* img : {&texture_ram_, &back_, &front_, &text_cells_, &sky_coords_, &lens_map_, &blank_color_}) {
             transition(cmd, *img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
             vkCmdClearColorImage(cmd, img->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &range);
             transition(cmd, *img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -356,7 +366,8 @@ bool R3DRenderer::init(VkPresenter& vk, float supersample, int msaa, int aniso, 
     // 5: high-resolution text atlas (only bound when there is one), 6: text cells,
     // 7: alpha of the 3D image (in red), 9: backdrop replacement coordinates
     // (the bloom, exposure, diffusion and tight bloom, once 8, 11, 12, 13: set 1, compose_fx_layout_)
-    VkDescriptorSetLayoutBinding cb[9];
+    // 10: the drops on the glass (rain_lens.h)
+    VkDescriptorSetLayoutBinding cb[10];
     for (uint32_t i = 0; i < 3; i++)
         cb[i] = {i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT};
     cb[3] = {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, Pack2D::MAX_SLOTS, VK_SHADER_STAGE_FRAGMENT_BIT};
@@ -365,24 +376,25 @@ bool R3DRenderer::init(VkPresenter& vk, float supersample, int msaa, int aniso, 
     cb[6] = {6, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT};
     cb[7] = {7, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT};
     cb[8] = {9, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT};
+    cb[9] = {10, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT};
     // The 2D pictures (Pack2D::MAX_SLOTS) also update-after-bind when the GPU has it: its
     // limits for that are far above the plain ones (Intel), like the texture pack's
-    VkDescriptorBindingFlags cflags[9] = {
-        0, 0, 0, pending | (uab ? VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT : 0u), 0, pending, 0, 0, 0};
-    bfi.bindingCount = 9;
+    VkDescriptorBindingFlags cflags[10] = {
+        0, 0, 0, pending | (uab ? VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT : 0u), 0, pending, 0, 0, 0, 0};
+    bfi.bindingCount = 10;
     bfi.pBindingFlags = cflags;
     li.pNext = &bfi;
     li.flags = uab ? VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT : 0u;
-    li.bindingCount = 9;
+    li.bindingCount = 10;
     li.pBindings = cb;
     vkCreateDescriptorSetLayout(dev_, &li, nullptr, &compose_set_layout_);
     li.flags = 0;
     li.pNext = nullptr;
     // The second sets (issue #158): images that some pass draws into
-    VkDescriptorSetLayoutBinding fxb[4];
-    for (uint32_t i = 0; i < 4; i++)
+    VkDescriptorSetLayoutBinding fxb[5];
+    for (uint32_t i = 0; i < 5; i++)
         fxb[i] = {i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT};
-    li.bindingCount = 3;   // shadow map, world depth, the cars' light probes
+    li.bindingCount = 5;   // shadow map, world depth, the cars' light probes, the image before and its depth
     li.pBindings = fxb;
     vkCreateDescriptorSetLayout(dev_, &li, nullptr, &r3d_aux_layout_);
     li.bindingCount = 4;   // bloom, exposure, diffusion, tight bloom
@@ -399,7 +411,7 @@ bool R3DRenderer::init(VkPresenter& vk, float supersample, int msaa, int aniso, 
     vkCreateDescriptorSetLayout(dev_, &li, nullptr, &alpha_set_layout_);
 
     VkDescriptorPoolSize ps[4] = {
-        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 50 + texture_slots_ + Pack2D::MAX_SLOTS},
+        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 60 + texture_slots_ + Pack2D::MAX_SLOTS},
         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2},
         {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1},
         {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1},
@@ -458,6 +470,8 @@ bool R3DRenderer::init(VkPresenter& vk, float supersample, int msaa, int aniso, 
             put(s, 0, nearest_, s == r3d_aux_shadow_set_ ? blank_depth_.view : shadow_map_.view);
             put(s, 1, nearest_, blank_depth_.view);
             put(s, 2, nearest_, s == r3d_aux_probe_set_ ? blank_color_.view : car_probe_.view);
+            put(s, 3, linear_, blank_color_.view);
+            put(s, 4, nearest_, blank_depth_.view);
         }
         for (VkDescriptorSet s : {compose_fx_set_, compose_fx_inner_set_, compose_fx_measure_set_}) {
             put(s, 0, linear_, blank_color_.view);
@@ -513,6 +527,10 @@ bool R3DRenderer::init(VkPresenter& vk, float supersample, int msaa, int aniso, 
     VkDescriptorImageInfo sky{nearest_, sky_coords_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     w.dstBinding = 9;
     w.pImageInfo = &sky;
+    vkUpdateDescriptorSets(dev_, 1, &w, 0, nullptr);
+    VkDescriptorImageInfo lens{linear_, lens_map_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    w.dstBinding = 10;
+    w.pImageInfo = &lens;
     vkUpdateDescriptorSets(dev_, 1, &w, 0, nullptr);
 
     VkPushConstantRange pr{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(ViewportPush)};
@@ -797,6 +815,43 @@ bool R3DRenderer::create_pipelines() {
     return opaque_ && translucent_ && blob_ && trans_depth_ && shadow_ && compose_measure_ && compose_ && bloom_ && ao_pass_ && ao_apply_ && ao_apply_glow_ && alpha_taa_ && car_probe_pass_;
 }
 
+// The reflections' two pictures in the 3D pass, or their stand-ins while there are none
+void R3DRenderer::bind_mirror() {
+    const bool have = ssr_color_.view && ssr_depth_.view;
+    VkDescriptorImageInfo before[2] = {
+        {linear_, have ? ssr_color_.view : blank_color_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+        {nearest_, have ? ssr_depth_.view : blank_depth_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+    for (VkDescriptorSet set : {r3d_aux_set_, r3d_aux_opaque_set_})
+        for (uint32_t i = 0; i < 2; i++) {
+            VkWriteDescriptorSet dw{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            dw.dstSet = set;
+            dw.dstBinding = 3 + i;
+            dw.descriptorCount = 1;
+            dw.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            dw.pImageInfo = &before[i];
+            vkUpdateDescriptorSets(dev_, 1, &dw, 0, nullptr);
+        }
+}
+
+// The image before and its depth, for the reflections in screen space: some 16 bytes a
+// pixel, so made when something first gets wet and given back once all has been dry for a while
+void R3DRenderer::ensure_mirror(uint32_t w, uint32_t h) {
+    const bool on = mirror_on();
+    ssr_idle_ = on ? 0 : std::min(ssr_idle_ + 1, 600);
+    if (on ? ssr_color_.image || ssr_failed_ : !ssr_color_.image || ssr_idle_ < 600) return;
+    vkDeviceWaitIdle(dev_);   // (the image before may still be read)
+    ssr_have_ = false;
+    if (on) {
+        ssr_failed_ = !create_image(ssr_color_, w, h, VK_FORMAT_R16G16B16A16_SFLOAT,
+                                    VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT) ||
+                      !create_image(ssr_depth_, w, h, DEPTH_STENCIL,
+                                    VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
+        ssr_depth_.barrier_aspect = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+    }
+    if (!on || ssr_failed_) destroy_image(ssr_color_), destroy_image(ssr_depth_);
+    bind_mirror();
+}
+
 // w, h: the 3D image as drawn; up_w, up_h: as DLSS hands it on (the same but with DLSS upscaling)
 void R3DRenderer::ensure_targets(uint32_t w, uint32_t h, uint32_t up_w, uint32_t up_h) {
     if (color_.image && color_.w == w && color_.h == h && (!dlaa_out_.image || (dlaa_out_.w == up_w && dlaa_out_.h == up_h)))
@@ -809,10 +864,14 @@ void R3DRenderer::ensure_targets(uint32_t w, uint32_t h, uint32_t up_w, uint32_t
     destroy_image(dlaa_out_);
     destroy_image(alpha_out_);
     destroy_image(alpha_history_);
+    destroy_image(ssr_color_);
+    destroy_image(ssr_depth_);
+    ssr_have_ = ssr_failed_ = false;
     for (Image* img : {&glow_, &glow_ms_, &bloom_a_, &bloom_b_, &bloom_c_, &depth_resolved_, &ao_, &diff_a_, &diff_b_})
         destroy_image(*img);
     create_image(color_, w, h, VK_FORMAT_R16G16B16A16_SFLOAT,
-                 VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+                 VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                 VK_IMAGE_ASPECT_COLOR_BIT);
     VkImageViewCreateInfo avi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     avi.image = color_.image;
     avi.viewType = VK_IMAGE_VIEW_TYPE_2D;
@@ -831,7 +890,8 @@ void R3DRenderer::ensure_targets(uint32_t w, uint32_t h, uint32_t up_w, uint32_t
     // MSAA, a copy without) for the ambient occlusion and the soft particles;
     // and the raw occlusion
     create_image(depth_resolved_, w, h, DEPTH_STENCIL,
-                 VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                 VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                     VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                  VK_IMAGE_ASPECT_DEPTH_BIT);
     // With a stencil (the cars' patch, blob_): the views above read the depth,
     // these draw into both; layout changes cover both aspects
@@ -873,6 +933,7 @@ void R3DRenderer::ensure_targets(uint32_t w, uint32_t h, uint32_t up_w, uint32_t
         dw.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         dw.pImageInfo = &src[0];
         vkUpdateDescriptorSets(dev_, 1, &dw, 0, nullptr);
+        bind_mirror();   // (the stand-ins again)
     }
     if (dlaa) {
         create_image(motion_, w, h, VK_FORMAT_R16G16_SFLOAT,
@@ -1492,6 +1553,10 @@ void R3DRenderer::update_atmosphere(const ScreenLayout& lay, uint32_t target_w, 
     u.car_shadow[3] = std::clamp(shade_keep[2], 0.0f, 1.0f);
     memcpy(u.cam0, cam_, sizeof(u.cam0));
     memcpy(u.cam1, cam_ + 4, sizeof(u.cam1));
+    if (scene_ && w)
+        for (int i = 0; i < 48; i++) u.wet_car[i] = scene_->wet_car[0][i] + (scene_->wet_car[1][i] - scene_->wet_car[0][i]) * interp_;
+    if (scene_ && w) memcpy(u.rain, scene_->rain, sizeof(u.rain)), memcpy(u.bolt, scene_->bolt, sizeof(u.bolt)), memcpy(u.storm, scene_->storm, sizeof(u.storm));
+    u.lens[0] = lens_on_ && w ? lens_fade_ * lens_fade_ * (3.0f - 2.0f * lens_fade_) : 0.0f;
     memcpy(atmosphere_uniform_.mapped, &u, sizeof(u));
 }
 
@@ -1508,6 +1573,34 @@ struct R3DRenderer::Frame {
     float before;            // motion vectors: how far back the previously displayed image was
     float jitter_x, jitter_y, alpha_seed;   // DLAA: sub-pixel shift and alpha-test noise seed
 };
+
+// The drops on the glass: moved on by the time since the last image, and drawn
+void R3DRenderer::record_rain_lens(const Frame& f) {
+    const float dt = lens_dt_;
+    lens_dt_ = 0;
+    const float rain = scene_ ? scene_->rain[0] : 0.0f;
+    // They come and go while the camera moves between the two views (36 of the game's frames)
+    lens_fade_ = std::clamp(lens_fade_ + (lens_driver_ ? dt : -dt) / 0.6f, 0.0f, 1.0f);
+    const bool on = (lens_driver_ || lens_fade_ > 0) && !cam_on_ && (rain > 0 || !lens_.empty());
+    if (!on) {
+        lens_.clear();
+        lens_on_ = false;
+        return;
+    }
+    const float aspect = f.lay.view_w * f.lay.px_aspect / float(SCREEN_H);
+    if (!lens_on_)   // just come to this view: the glass has been out in the rain all along
+        for (int i = 0; i < 100; i++) lens_.update(0.04f, aspect, rain, lens_speed_);
+    lens_.update(dt, aspect, rain, lens_speed_);
+    if (lens_on_ && dt <= 0) return;   // (at a stand: the picture there is)
+    lens_on_ = true;
+    lens_.draw(static_cast<uint8_t*>(lens_staging_.mapped));
+    transition(f.cmd, lens_map_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkBufferImageCopy c{};
+    c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    c.imageExtent = {lens_map_.w, lens_map_.h, 1};
+    vkCmdCopyBufferToImage(f.cmd, lens_staging_.buffer, lens_map_.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+    transition(f.cmd, lens_map_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+}
 
 // Texture RAM rows, 2D layers and the scene's vertices changed since the last frame
 void R3DRenderer::record_uploads(Frame& f) {
@@ -1841,6 +1934,32 @@ void R3DRenderer::record_world(const Frame& f) {
     const bool sr2_on = sr2_hud_on();
     // 3D pass
     bool msaa = samples_ != VK_SAMPLE_COUNT_1_BIT;
+    {   // RAIN, reflections on what is wet: the image before and its world depth, kept for this one
+        const bool keep = mirror_on() && ssr_have_ && ssr_color_.image;
+        if (keep) {
+            auto copy_over = [&](Image& from, Image& to, VkImageAspectFlags aspect) {
+                transition(cmd, from, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, aspect);
+                to.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+                transition(cmd, to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, aspect);
+                VkImageCopy region{};
+                region.srcSubresource = region.dstSubresource = {aspect, 0, 0, 1};
+                region.extent = {std::min(from.w, to.w), std::min(from.h, to.h), 1};
+                vkCmdCopyImage(cmd, from.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to.image,
+                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+            };
+            copy_over(color_, ssr_color_, VK_IMAGE_ASPECT_COLOR_BIT);
+            copy_over(depth_resolved_, ssr_depth_, VK_IMAGE_ASPECT_DEPTH_BIT);
+        }
+        if (ssr_color_.image) {
+            transition(cmd, ssr_color_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            transition(cmd, ssr_depth_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_ASPECT_DEPTH_BIT);
+        }
+        float values[12] = {keep ? 1.0f : 0.0f, 0, 0, 0};
+        memcpy(values + 4, ssr_lens_, sizeof(ssr_lens_));
+        memcpy(values + 8, ssr_rect_, sizeof(ssr_rect_));
+        memcpy(static_cast<char*>(atmosphere_uniform_.mapped) + offsetof(AtmosphereUniform, ssr), values, sizeof(values));
+        ssr_have_ = false;
+    }
     color_.layout = VK_IMAGE_LAYOUT_UNDEFINED;   // contents are cleared every frame
     color_ms_.layout = VK_IMAGE_LAYOUT_UNDEFINED;
     depth_.layout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -1867,7 +1986,7 @@ void R3DRenderer::record_world(const Frame& f) {
     bool ao_on = (ao_strength_ > 0 || rt_gi_) && scene_ &&
                  std::any_of(scene_->viewports.begin(), scene_->viewports.end(), [](const R3DViewport& v) { return v.world; });
     // Soft particles need the world's depth too, so they split it as well
-    bool split = ao_on || (soft_particles_ && scene_ &&
+    bool split = ao_on || ((soft_particles_ || mirror_on()) && scene_ &&
                            std::any_of(scene_->viewports.begin(), scene_->viewports.end(),
                                        [](const R3DViewport& v) { return v.world; }));
     ca.storeOp = msaa && !split ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
@@ -1934,6 +2053,16 @@ void R3DRenderer::record_world(const Frame& f) {
                     vkCmdEndRendering(cmd);
                     if (gpu_times_ && !gpu_ao_marked_) gpu_time_mark(cmd, GPU_AO_FROM);
                     record_world_depth(f, *w, msaa, ao_on);
+                    if (mirror_on()) {   // where this image's world is, for the next one's reflections
+                        const bool all = w->x <= 0.5f && w->w >= SCREEN_W - 0.5f;
+                        const float vx = all ? 0.0f : w->x + lay.game_x0, vw = all ? lay.view_w : w->w;
+                        const float wide = all ? lay.view_w / SCREEN_W : 1.0f;
+                        float lens[16];
+                        scene_->proj_at(size_t(w - scene_->viewports.data()), interp_, lens);
+                        ssr_lens_[0] = lens[0] / wide, ssr_lens_[1] = lens[5], ssr_lens_[2] = lens[8] / wide, ssr_lens_[3] = lens[9];
+                        ssr_rect_[0] = vx * sx, ssr_rect_[1] = w->y * sy, ssr_rect_[2] = vw * sx, ssr_rect_[3] = w->h * sy;
+                        ssr_have_ = true;
+                    }
                     if (gpu_times_ && !gpu_ao_marked_) gpu_time_mark(cmd, GPU_AO_TO);
                     gpu_ao_marked_ = true;
                     // The 3D pass goes on where it was; the world depth stays
@@ -2497,6 +2626,7 @@ void R3DRenderer::record(VkCommandBuffer cmd, VkImageView target, VkExtent2D ext
         }
     }
     ensure_targets(f.full_w, f.full_h, f.up_w, f.up_h);
+    ensure_mirror(f.full_w, f.full_h);
     // Dynamic resolution: this image drawn in the top left part of the
     // targets. (The height from the width's share: the same shape, for the
     // passes that take one share for both)
@@ -2537,6 +2667,7 @@ void R3DRenderer::record(VkCommandBuffer cmd, VkImageView target, VkExtent2D ext
     }
     f.vcount = scene_ ? scene_->vertices.size() : 0;
     record_uploads(f);
+    record_rain_lens(f);
     update_atmosphere(f.lay, f.out_w, f.out_h);
 
     // Motion vectors point to where each surface was in the previously
@@ -2704,10 +2835,10 @@ void R3DRenderer::shutdown() {
     dlaa_.shutdown();
     rt_.shutdown();
     if (gpu_times_) vkDestroyQueryPool(dev_, gpu_times_, nullptr);
-    for (Image* img : {&texture_ram_, &back_, &front_, &text_cells_, &sky_coords_, &color_, &color_ms_, &depth_, &motion_, &dlaa_out_, &alpha_out_, &alpha_history_,
-                        &glow_, &glow_ms_, &bloom_a_, &bloom_b_, &bloom_c_, &depth_resolved_, &ao_, &shadow_map_, &exposure_, &diff_a_, &diff_b_, &blank_color_, &blank_depth_, &car_probe_})
+    for (Image* img : {&texture_ram_, &back_, &front_, &text_cells_, &sky_coords_, &lens_map_, &color_, &color_ms_, &depth_, &motion_, &dlaa_out_, &alpha_out_, &alpha_history_,
+                        &glow_, &glow_ms_, &bloom_a_, &bloom_b_, &bloom_c_, &depth_resolved_, &ao_, &shadow_map_, &exposure_, &diff_a_, &diff_b_, &blank_color_, &blank_depth_, &car_probe_, &ssr_color_, &ssr_depth_})
         destroy_image(*img);
     for (Image& img : replacements_) destroy_image(img);
     for (auto& [slot, img] : overlay_images_) destroy_image(img);
-    for (Buffer* b : {&texture_staging_, &layer_staging_, &vertices_, &atmosphere_uniform_}) destroy_buffer(*b);
+    for (Buffer* b : {&texture_staging_, &layer_staging_, &lens_staging_, &vertices_, &atmosphere_uniform_}) destroy_buffer(*b);
 }

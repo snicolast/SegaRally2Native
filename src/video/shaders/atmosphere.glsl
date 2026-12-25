@@ -49,6 +49,17 @@ layout(set = ATMOSPHERE_SET, binding = ATMOSPHERE_BINDING) uniform Atmosphere {
     // PHOTO MODE's free camera (r3d.vert): cam0 xyz where it is; cam1 cos and sin of its yaw, cos and sin of its pitch
     vec4 cam0;
     vec4 cam1;
+    // RAIN: ENHANCED, reflections in screen space (r3d.frag): ssr.x there is an image before; its world's projection and place
+    vec4 ssr;
+    vec4 ssr_lens;
+    vec4 ssr_rect;
+    // RAIN: ENHANCED: x how hard it rains, y how wet the ground is, z the lightning's light, w seconds
+    vec4 rain;
+    vec4 bolt;       // the lightning: xy its direction in the world (x, z), z brightness, w shape
+    vec4 storm;      // the clouds: x how far over the sky, y how much of the sun they hide, zw the side they come from
+    // the wet cars, three each: [0] where the bodywork is (view space; w 1: there is one), [1] its x axis, [2] its y axis
+    vec4 wet_car[12];
+    vec4 lens;       // x: how much of the drops on the glass shows (0: none), in the driver's view (compose.frag)
 } atm;
 const int CAR_PROBE_CARS = 4, CAR_PROBES = 3;   // (R3DRenderer::CAR_PROBE_CARS, CAR_PROBES)
 

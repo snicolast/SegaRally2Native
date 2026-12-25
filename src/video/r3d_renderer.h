@@ -23,6 +23,7 @@
 #include "text_hd.h"
 #include "texture_pack.h"
 #include "vk_presenter.h"
+#include "rain_lens.h"
 
 // Placement of the picture in the window. The 3D view can be wider than the
 // original 4:3 screen (widescreen); the 2D layers stay 4:3 in the middle of
@@ -89,6 +90,8 @@ public:
         cam_[4] = std::cos(yaw), cam_[5] = -std::sin(yaw), cam_[6] = std::cos(pitch), cam_[7] = std::sin(pitch);
     }
     // SPEED BLUR (not in the original): the sides of the 3D picture blurred towards the middle, 0 none, HIGH 1.3
+    // RAIN: ENHANCED, drops on the glass: driver's view or not, the car's speed (m/s), seconds since the last call (0: at a stand)
+    void set_rain_lens(bool driver, float speed, float dt) { lens_driver_ = driver, lens_speed_ = speed, lens_dt_ += dt; }
     void set_speed_blur(float amount) { speed_blur_ = std::clamp(amount, 0.0f, 2.0f); }
     // Backdrop replacement pictures, and with every set_layers which one each
     // back layer pixel shows (TileGen::SKY_COORDS_W x SKY_COORDS_H BGRA texels)
@@ -226,6 +229,8 @@ private:
     void update_atmosphere(const ScreenLayout& lay, uint32_t target_w, uint32_t target_h);
     bool back_layer_extended() const;
     void ensure_targets(uint32_t w, uint32_t h, uint32_t up_w, uint32_t up_h);
+    void ensure_mirror(uint32_t w, uint32_t h);
+    void bind_mirror();
     std::vector<FailedPicture> failed_;
     // false: it did not fit, the slot shows a blank picture
     bool upload_slot(VkDescriptorSet set, uint32_t binding, VkSampler sampler, uint32_t slot, int w, int h,
@@ -259,6 +264,8 @@ private:
     const R3DScene* scene_ = nullptr;
 
     Image text_cells_;   // per 8x8 cell of the foreground: high-resolution text slot and colours
+    Image lens_map_;     // the drops on the glass (rain_lens.h)
+    Buffer lens_staging_;
     Image sky_coords_;   // per back layer pixel: backdrop replacement picture and position (tilegen.h)
     Image texture_ram_, back_, front_, color_, depth_, color_ms_;   // color_ms_: MSAA target, resolved into color_
     Image motion_, dlaa_out_;   // DLAA / DLSS: motion vectors (pixels, RG16F) and the anti-aliased (and upscaled) image
@@ -269,6 +276,18 @@ private:
     bool cam_still_ = false, cam_on_ = false, cam_hide_small_ = false;   // (PHOTO MODE: set_free_camera)
     float cam_[8] = {0, 0, 0, 0, 1, 0, 1, 0};
     float speed_blur_ = 0;
+    RainLens lens_;
+    bool lens_driver_ = false, lens_on_ = false;
+    float lens_speed_ = 0, lens_dt_ = 0, lens_fade_ = 0;
+    void record_rain_lens(const Frame& f);
+    // RAIN: ENHANCED, reflections in screen space: the image before this one and its world depth,
+    // with the lens and the place its world was drawn with
+    bool ssr_have_ = false;
+    bool mirror_on() const { return scene_ && scene_->rain[1] > 0; }   // (only while the ground is wet)
+    Image ssr_color_, ssr_depth_;   // (only once something is wet: ensure_mirror)
+    int ssr_idle_ = 0;              // images since anything last was
+    bool ssr_failed_ = false;       // no memory for them at this size
+    float ssr_lens_[4] = {}, ssr_rect_[4] = {};
     Image glow_, glow_ms_;      // bloom source written by the 3D pass (glow_ms_: MSAA, resolved into glow_)
     Image bloom_a_, bloom_b_, bloom_c_;   // bloom at a quarter of the size: reduced and blurred (wide in bloom_a_, tight in bloom_c_)
     float bloom_strength_ = 0;

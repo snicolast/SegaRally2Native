@@ -209,6 +209,8 @@ add_library(sr2_video STATIC
     src/video/r3d_scene.cpp
     src/video/r3d_screen.cpp
     src/video/r3d_dust.cpp
+    src/video/r3d_rain.cpp
+    src/video/rain_lens.cpp
     src/video/r3d_world.cpp
     src/video/r3d_renderer.cpp
     src/video/r3d_raytrace.cpp
@@ -272,6 +274,7 @@ add_executable(SegaRally2 WIN32
     ${MUSASHI_DIR}/m68kcpu.c
     ${MUSASHI_DIR}/softfloat/softfloat.c
     src/audio/audio_out.cpp
+    src/audio/storm_sound.cpp
     src/audio/audio_stream.cpp
     src/audio/scsp.cpp
     src/audio/sound_board.cpp
@@ -349,6 +352,11 @@ if(LW_TESTS)
     add_executable(tilegen_test tests/tilegen_test.cpp tests/stubs.cpp src/video/tilegen.cpp)
     add_executable(fnv_test tests/fnv_test.cpp)
     add_executable(options_test tests/options_test.cpp src/runtime/options.cpp)
+    add_executable(storm_sound_test tests/storm_sound_test.cpp src/audio/storm_sound.cpp src/audio/audio_stream.cpp)
+    add_executable(rain_lens_test tests/rain_lens_test.cpp src/video/rain_lens.cpp)
+    target_include_directories(storm_sound_test PRIVATE src/audio)
+    add_test(NAME storm_sound COMMAND storm_sound_test)
+    add_test(NAME rain_lens COMMAND rain_lens_test)
     add_executable(audio_stream_test tests/audio_stream_test.cpp src/audio/audio_stream.cpp)
     add_executable(rom_zip_test tests/rom_zip_test.cpp src/runtime/rom_zip.cpp ${MINIZ_DIR}/miniz.c)
     add_executable(jtag_test tests/jtag_test.cpp src/runtime/jtag.cpp)

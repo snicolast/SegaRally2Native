@@ -40,6 +40,7 @@ struct FrontendSettings {
     // cones... appear from: 250, 200, 150 or 100 (the arcade's)
     int object_distance = 250;
     bool sharpen = true;   // contrast adaptive sharpening
+    bool rain = true;      // RAIN: ENHANCED
     int speed_blur = 0;    // the sides of the picture blur as the car goes faster: 0 off, 1 low, 2 medium, 3 high
     bool hd_hud = true;    // redrawn HUD and game screens (false: the ROM's own graphics)
     bool hd_liveries = true;   // the cars' redone paint, textures/*.png (false: the ROM's own textures)
