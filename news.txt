@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[67] 28 December 2026
+- RAY TRACING without DLAA or DLSS: races should run smoother when the graphics card is short of time. The soft edges of the sun shadows are drawn with less detail in those moments, hard to notice.
+
 [66] 26 December 2026
 - FOREST: the replay after a practice race, black until now, should now be shown.
 
