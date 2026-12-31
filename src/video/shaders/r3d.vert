@@ -130,7 +130,7 @@ void main() {
     dust_light = vec4(0.0, 0.0, 0.0, 1.0);
 #ifdef RAY_TRACING
     // (in the translucent pass, where it is drawn: not in its depth pre-pass)
-    if ((in_flags & DUST) != 0u && vp.quality.x < 0.0 && vp.quality.x > -1000.0 && vp.fog_color.w >= 0.0)
+    if ((in_flags & DUST) != 0u && (in_tex & 3u) < 2u && vp.quality.x < 0.0 && vp.quality.x > -1000.0 && vp.fog_color.w >= 0.0)
         dust_light = traced_dust_light(pos);
 #endif
 }

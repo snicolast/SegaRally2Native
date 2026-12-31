@@ -38,6 +38,9 @@ layout(set = 1, binding = 2) uniform sampler2D car_probes;     // the cars' ligh
 #define ATMOSPHERE_BINDING 2
 #include "atmosphere.glsl"
 
+layout(set = 1, binding = 3) uniform sampler2D before_color;   // RAIN, reflections on what is wet: the image before
+layout(set = 1, binding = 4) uniform sampler2D before_depth;   // and its world's depth
+
 layout(location = 0) out vec4 out_color;
 layout(location = 1) out vec4 out_motion;   // DLAA only: pixels from here to the previous image; w how much
                                             // of it a see-through surface lays over what is behind (blended)
@@ -440,9 +443,21 @@ vec4 dust() {
         // (and not all of it: the low cloud glared in full sun)
         vec3 light = vec3(ambient) + dust_light.rgb +
                      sun * ((tex & 8u) != 0u ? 1.0 : 0.6) * dust_light.a * (vec3(1.0, 0.97, 0.91) * (0.3 + 0.8 * wrap * wrap) + 0.45 * through);
+        if ((tex & 32u) != 0u) light = vec3(0.30) + 0.75 * light;   // (water: the mist holds the sky's light)
         light *= mix(1.0, 0.86, body * body);   // darker in its thick middle
         c.rgb = color.rgb * light * mix(0.82, 1.1, n2) * (0.9 + 0.2 * fract(seed * 7.31));
         c.a = body * wisp * mix(0.7, 1.0, smoothstep(0.3, 0.7, n2)) * color.a * pow(1.0 - t, 1.3);
+    } else if (kind == 3u) {
+        // Water torn off a tyre (r3d_rain.cpp): threads along its way that
+        // part into drops as it flies, the thinner towards its rim
+        float across = 1.0 - q.y * q.y, along = 1.0 - q.x * q.x;
+        vec2 p = vec2(q.x * params.z * 0.9 - t * 1.5, q.y * 6.5 + 1.2 * (atm_noise(vec3(q.x * 1.7, seed * 71.0, 2.0)) - 0.5));
+        float threads = 0.55 * atm_noise(vec3(p.x * 1.3, p.y, seed * 43.0)) + 0.45 * atm_noise(vec3(p.x * 5.5, p.y * 2.9, seed * 17.0 + 3.0));
+        float cut = mix(0.24, 0.52, t) + 0.30 * (1.0 - across * along);
+        float a = smoothstep(cut - 0.08, cut + 0.38, threads) * smoothstep(0.0, 0.35, across * along);
+        vec3 light = vec3(0.34) + 0.75 * vec3(ambient) + 0.35 * sun;
+        c.rgb = color.rgb * light * mix(0.80, 1.20, threads);
+        c.a = a * color.a * (1.0 - t * t);
     } else {
         // A clod or a stone in flight: a short rounded streak, lit from above
         float aspect = max(params.z, 1.0);
@@ -470,6 +485,224 @@ vec4 dust() {
     return c;
 }
 
+// Reflections on the wet ground and cars (RAIN: ENHANCED; screen space, not in the original): the mirrored ray walked
+// through the picture before this one until it goes behind something in it.
+// view_pos space; fade: how much to trust it (0 at the picture's edges)
+bool screen_reflection(vec3 from, vec3 dir, out vec3 colour, out float fade) {
+    vec2 size = vec2(textureSize(before_depth, 0));
+    // (from 2 units out: nearer is the car itself, which left specks on its boot and wing)
+    float t = 2.0, step_size = 0.18, last = 2.0;
+    for (int i = 0; i < 44; i++) {
+        last = t;
+        t += step_size;
+        step_size *= 1.11;
+        vec3 p = from + dir * t;
+        if (p.z > -0.05) return false;
+        vec2 ndc = vec2(atm.ssr_lens.x * p.x + atm.ssr_lens.z * p.z, atm.ssr_lens.y * p.y + atm.ssr_lens.w * p.z) / -p.z;
+        if (abs(ndc.x) > 1.0 || abs(ndc.y) > 1.0) return false;
+        vec2 at = atm.ssr_rect.xy + (ndc * 0.5 + 0.5) * atm.ssr_rect.zw;
+        float d = texelFetch(before_depth, ivec2(at), 0).r;
+        if (d <= 0.0) continue;
+        float behind = -p.z - 1e-3 / d;
+        if (behind > 0.0 && behind < max(0.6, step_size * 1.6) ) {
+            // closer in between the last two steps
+            float lo = last, hi = t;
+            for (int k = 0; k < 5; k++) {
+                float m = 0.5 * (lo + hi);
+                vec3 q = from + dir * m;
+                vec2 n = vec2(atm.ssr_lens.x * q.x + atm.ssr_lens.z * q.z, atm.ssr_lens.y * q.y + atm.ssr_lens.w * q.z) / -q.z;
+                vec2 a = atm.ssr_rect.xy + (n * 0.5 + 0.5) * atm.ssr_rect.zw;
+                float dd = texelFetch(before_depth, ivec2(a), 0).r;
+                if (dd > 0.0 && -q.z > 1e-3 / dd) hi = m, at = a, ndc = n;
+                else lo = m;
+            }
+            colour = min(textureLod(before_color, at / size, 0.0).rgb, vec3(4.0));
+            vec2 edge = smoothstep(vec2(0.75), vec2(1.0), abs(ndc));
+            fade = (1.0 - edge.x) * (1.0 - edge.y);
+            return true;
+        }
+    }
+    return false;
+}
+
+// ---- RAIN: ENHANCED (r3d_rain.cpp; not in the original) ---------------------
+const vec3 STORM_GREY = vec3(0.40, 0.44, 0.48);     // the air full of rain, far off
+const vec3 STORM_FLASH = vec3(0.86, 0.93, 1.10);    // the lightning's light
+
+// The clouds in this direction (world), lit from inside by the lightning;
+// there: how much they hide of the sky behind. They come up from one side,
+// a ragged and paler edge first
+vec3 storm_sky(vec3 d, out float there) {
+    float up = max(d.y, 0.0);
+    vec2 q = d.xz / (up + 0.16) * 0.9 + vec2(0.021, 0.013) * atm.rain.w;
+    float n = 0.55 * atm_noise(vec3(q, 1.0)) + 0.28 * atm_noise(vec3(q * 2.3 + 5.0, 2.0)) + 0.17 * atm_noise(vec3(q * 5.1 + 9.0, 3.0));
+    vec3 clouds = vec3(0.90, 0.97, 1.06) * mix(0.16, 0.50, smoothstep(0.22, 0.78, n));
+    vec3 c = mix(STORM_GREY, clouds, smoothstep(0.0, 0.22, up));
+    float reach = mix(-2.0, 2.0, atm.storm.x) + dot(d.xz, atm.storm.zw) + (n - 0.5) * 1.6;
+    there = smoothstep(-0.6, 0.6, reach);
+    c = mix(vec3(0.62, 0.65, 0.69), c, smoothstep(0.1, 1.0, there));
+    float near = max(dot(normalize(d.xz + vec2(1e-5)), atm.bolt.xy), 0.0);
+    return c + STORM_FLASH * atm.rain.z * (0.16 + 0.46 * pow(near, 6.0) * (0.4 + n)) * (1.0 - 0.5 * up);
+}
+
+// The lightning itself: a jagged line down from the clouds, with a branch;
+// halo: what of it feeds the bloom, wider than the line (reduced to a
+// quarter of the size, a line two pixels wide would be lost)
+float storm_bolt(vec3 d, out float halo) {
+    halo = 0.0;
+    if (atm.bolt.z <= 0.01 || d.y > 0.42 || d.y < -0.02) return 0.0;
+    vec2 f = normalize(d.xz + vec2(1e-6));
+    if (dot(f, atm.bolt.xy) < 0.8) return 0.0;
+    float a = asin(clamp(f.x * atm.bolt.y - f.y * atm.bolt.x, -1.0, 1.0));
+    float e = d.y, s = atm.bolt.w;
+    float path = (atm_noise(vec3(e * 9.0, s, 0.5)) - 0.5) * 0.16 + (atm_noise(vec3(e * 34.0, s, 4.5)) - 0.5) * 0.045 +
+                 (atm_noise(vec3(e * 110.0, s, 8.5)) - 0.5) * 0.014;
+    float line = abs(a - path);
+    float light = exp(-line * 900.0) * 6.0 + exp(-line * 75.0) * 0.45;
+    halo = exp(-line * 160.0) * 0.95;
+    float fork = 0.16 + 0.1 * fract(s);   // where the branch leaves it
+    if (e < fork && e > 0.05) {
+        float side = (fract(s * 7.3) < 0.5 ? -1.0 : 1.0) * (fork - e) * 0.75 + (atm_noise(vec3(e * 60.0, s, 12.5)) - 0.5) * 0.03;
+        light += exp(-abs(a - path - side) * 1300.0) * 2.5 * smoothstep(0.05, 0.12, e);
+        halo += 0.5 * exp(-abs(a - path - side) * 300.0) * smoothstep(0.05, 0.12, e);
+    }
+    float there = 1.0 - smoothstep(0.34, 0.42, e);
+    halo = min(halo, 1.0) * smoothstep(0.0, 0.45, atm.bolt.z) * there;
+    return light * atm.bolt.z * there;
+}
+
+// Rings where the drops land: how the water leans (world x, z)
+vec2 rain_rings(vec2 p, float layer) {
+    p += layer * vec2(3.7, 1.9);
+    vec2 cell = floor(p);
+    float h = atm_hash(vec3(cell, layer)), life = atm.rain.w * (1.3 + 0.5 * h) + h * 7.0;
+    float t = fract(life), turn = floor(life);
+    vec2 centre = 0.3 + 0.4 * vec2(atm_hash(vec3(cell, turn + 3.0)), atm_hash(vec3(cell, turn + 11.0)));
+    vec2 d = p - cell - centre;
+    float r = length(d), away = r - t * 0.42;
+    if (atm_hash(vec3(cell, turn + 23.0)) > 0.35 + 0.65 * atm.rain.x) return vec2(0.0);
+    return d / max(r, 1e-3) * sin(away * 55.0) * exp(-abs(away) * 26.0) * (1.0 - t) * (1.0 - smoothstep(0.38, 0.48, r));
+}
+
+// A surface of the world in the rain: darker and, where it lies flat, wet:
+// a film of water and puddles in its hollows, mirroring the grey sky and
+// what stands behind (the picture before this one), broken up by the drops
+vec3 wet_surface(vec3 c, vec3 face, vec3 albedo) {
+    vec3 up = normalize(atm.axes[1].xyz);
+    float wet = atm.rain.y;
+    float flat_ = smoothstep(0.80, 0.97, dot(face, up));
+    // Grass holds no film of water
+    float green = smoothstep(0.02, 0.10, albedo.g - max(albedo.r, albedo.b));
+    c = mix(c, vec3(dot(c, vec3(0.30, 0.59, 0.11))), 0.35 * wet * flat_ * (1.0 - green));
+    c *= mix(1.0, 0.88, wet);
+    float dist = length(view_pos);
+    if (flat_ <= 0.0 || dist > 160.0) return c;
+    vec2 p = vec2(dot(atm.axes[0].xyz, view_pos), dot(atm.axes[2].xyz, view_pos)) + atm.camera.xz;
+    float hollow = 0.65 * atm_noise(vec3(p * 0.22, 0.5)) + 0.35 * atm_noise(vec3(p * 0.9, 3.5));
+    float puddle = smoothstep(0.68 - 0.16 * wet, 0.74 - 0.15 * wet, hollow) * wet;
+    puddle *= 1.0 - 0.75 * green;
+    float shine = mix(0.42, 1.0, puddle) * (1.0 - 0.85 * green) * flat_ * wet;
+    if (shine < 0.02) return c;
+    c *= mix(1.0, mix(0.72, 0.50, puddle), shine);
+    vec2 lean = vec2(0.0);
+    float close = 1.0 - smoothstep(10.0, 28.0, dist);
+    if (close > 0.0) lean = (rain_rings(p * 2.6, 0.0) + rain_rings(p * 3.9, 1.0) + rain_rings(p * 6.1, 2.0)) * 0.20 * close * mix(0.35, 1.0, puddle);
+    // (the rough film between the puddles)
+    float rough_ = (1.0 - puddle) * 0.10 * (1.0 - smoothstep(6.0, 40.0, dist));
+    lean += (vec2(atm_noise(vec3(p * 13.0, 1.0)), atm_noise(vec3(p * 13.0, 9.0))) - 0.5) * rough_;
+    vec3 n = normalize(mix(face, up, 0.7) + atm.axes[0].xyz * lean.x + atm.axes[2].xyz * lean.y);
+    vec3 eye = -view_pos / dist;
+    float ndv = max(dot(n, eye), 0.0);
+    float fres = 0.03 + 0.97 * pow(1.0 - ndv, 5.0);
+    float k = clamp(fres * shine * 1.25, 0.0, 0.9);
+    vec3 r = reflect(-eye, n);
+    vec3 rw = vec3(dot(atm.axes[0].xyz, r), abs(dot(atm.axes[1].xyz, r)), dot(atm.axes[2].xyz, r));
+    float there;
+    vec3 clouds = storm_sky(rw, there), mirrored = mix(vec3(0.58, 0.66, 0.76), clouds, there) * 1.25;
+    if (atm.ssr.x > 0.5 && k > 0.03) {
+        vec3 seen;
+        float trust;
+        if (screen_reflection(view_pos + up * 0.05, r, seen, trust)) mirrored = mix(mirrored, seen, trust);
+    }
+    c = mix(c, mirrored, k);
+    // A drop landing glints
+    return c + vec3(0.5, 0.55, 0.6) * smoothstep(0.10, 0.17, length(lean)) * close * 0.35 * atm.rain.x;
+}
+
+// The rain on a car's bodywork. Drops sitting on a surface cut in cells
+// (p in metres): how the water leans there, and how much of a drop it is
+vec3 car_beads(vec2 p, float per_metre, float seed, float share) {
+    p = p * per_metre + seed * vec2(5.3, 2.9);
+    vec2 cell = floor(p);
+    float h = atm_hash(vec3(cell, seed)), life = atm.rain.w * (0.10 + 0.22 * h) + h * 9.0;
+    float t = fract(life), turn = mod(floor(life), 64.0);   // each grows, runs together with others and is gone
+    if (atm_hash(vec3(cell, seed + turn + 1.0)) > share) return vec3(0.0);
+    vec2 middle = 0.24 + 0.52 * vec2(atm_hash(vec3(cell, seed + turn + 5.0)), atm_hash(vec3(cell, seed + turn + 13.0)));
+    float r = (0.09 + 0.15 * h * h + 0.05 * h) * smoothstep(0.0, 0.25, t) * (1.0 - smoothstep(0.90, 1.0, t));
+    vec2 d = (p - cell - middle) / max(r, 1e-3);
+    float l = dot(d, d);
+    return l >= 1.0 ? vec3(0.0) : vec3(d, 1.0 - l * l);
+}
+
+// Drops running down it (p.y up), each with the wet trail it leaves above
+vec3 car_runs(vec2 p, float per_metre, float seed, float share) {
+    float column = floor(p.x * per_metre), h = atm_hash(vec3(column, seed, 1.0));
+    float y = p.y * 3.2 + atm.rain.w * (0.25 + 0.75 * h) + h * 11.0, cell = floor(y), f = y - cell;
+    if (atm_hash(vec3(column, mod(cell, 128.0), seed + 2.0)) > share) return vec3(0.0);
+    float bend = 0.22 * (atm_noise(vec3(p.y * 21.0, column, seed)) - 0.5);
+    float x = p.x * per_metre - column - 0.5 - bend;
+    vec2 d = vec2(x / 0.17, (f - 0.14) / 3.2 * per_metre / 0.24);   // its head
+    float l = dot(d, d);
+    if (l < 1.0) return vec3(d, 1.0 - l * l);
+    if (f < 0.14) return vec3(0.0);
+    float trail = (1.0 - smoothstep(0.05, 0.10, abs(x))) * (1.0 - smoothstep(0.25, 0.95, f));
+    return vec3(clamp(x / 0.10, -1.0, 1.0), 0.0, 0.8) * trail;
+}
+
+// The surface's normal bent by the water on it; water: how much of a drop
+// this pixel is; crown: the small splashes of the drops just landing
+vec3 wet_car_normal(vec3 n, float pixel, out float water, out float crown) {
+    water = crown = 0.0;
+    int at = -1;
+    float best = 12.0;
+    for (int i = 0; i < 4; i++) {
+        vec3 d = view_pos - atm.wet_car[i * 3].xyz;
+        if (atm.wet_car[i * 3].w > 0.5 && dot(d, d) < best) best = dot(d, d), at = i;
+    }
+    if (at < 0) return n;
+    vec3 X = normalize(atm.wet_car[at * 3 + 1].xyz), Y = normalize(atm.wet_car[at * 3 + 2].xyz), Z = cross(X, Y);
+    vec3 d = view_pos - atm.wet_car[at * 3].xyz;
+    vec3 p = vec3(dot(d, X), dot(d, Y), dot(d, Z)), ln = vec3(dot(n, X), dot(n, Y), dot(n, Z));
+    float wet = atm.rain.y;
+    float flat_ = smoothstep(0.35, 0.80, ln.y), steep = 1.0 - smoothstep(0.75, 0.95, abs(ln.y));
+    // (the smaller ones only as near as they are more than a pixel or so)
+    float big = 1.0 - smoothstep(0.35, 0.90, pixel * 24.0), small = 1.0 - smoothstep(0.35, 0.90, pixel * 48.0);
+    vec3 lean = vec3(0.0);
+    if (flat_ > 0.0 && big > 0.0) {
+        vec3 a = car_beads(p.xz, 21.0, 3.0, 0.65 * wet) * big, b = car_beads(p.xz, 48.0, 7.0, 0.75 * wet) * small;
+        a = a.z > b.z ? a : b;
+        lean += (X * a.x + Z * a.y) * a.z * flat_;
+        water = max(water, a.z * flat_);
+        // A drop hits the roof or the bonnet: a white crown, gone at once
+        vec2 q = p.xz * 13.0, cell = floor(q);
+        float h = atm_hash(vec3(cell, 21.0)), beat = atm.rain.w * (2.2 + h) + h * 5.0, t = fract(beat) * 5.0;
+        if (t < 1.0 && atm_hash(vec3(cell, mod(floor(beat), 64.0) + 22.0)) < 0.55 * atm.rain.x) {
+            float r = length(q - cell - 0.5);
+            crown = (1.0 - smoothstep(0.05, 0.10, abs(r - 0.32 * t))) * (1.0 - t) * flat_ * big;
+        }
+    }
+    if (steep > 0.0 && big > 0.0) {
+        bool side = abs(ln.x) > abs(ln.z);
+        vec2 q = vec2(side ? p.z : p.x, p.y);
+        vec3 T = side ? Z : X;
+        vec3 a = car_runs(q, 17.0, 31.0, 0.90 * wet) * big, b = car_beads(q, 44.0, 37.0, 0.60 * wet) * small;
+        a = a.z > b.z ? a : b;
+        lean += (T * a.x + Y * a.y) * a.z * steep;
+        water = max(water, a.z * steep);
+    }
+    return normalize(n + lean * 0.75);
+}
+
 void main() {
     // (quality.z: with DLSS upscaling, the size of the 3D image over that of
     // the picture it makes: the textures are filtered for the latter)
@@ -482,8 +715,18 @@ void main() {
     out_motion = vec4((clip_before.xy / clip_before.w - ndc) * px_per_ndc, 0.0, 0.0);
     gl_SampleMask[0] = -1;   // a statically written mask must be set on every path
     vec4 col = color;
+    // (the polygon's own derivatives, for the wet surfaces, taken where every pixel comes by)
+    vec3 dpx = dFdx(view_pos), dpy = dFdy(view_pos);
     if ((flags & DUST) != 0u) {   // only in the translucent pass
         if (vp.quality.x <= -1000.0 || vp.quality.x > 0.0 || vp.fog_color.w < 0.0) discard;
+        if ((tex & 3u) == 2u) {   // RAIN: ENHANCED: a drop's streak, bright as the sky it bends towards the eye
+            float a = color.a * (1.0 - uv.y * uv.y) * smoothstep(0.0, 0.35, 1.0 - abs(uv.x));
+            if (a < 1.0 / 255.0) discard;
+            out_color = vec4(vec3(0.74, 0.80, 0.86) + STORM_FLASH * 0.9 * atm.rain.z, a);
+            out_glow = vec4(0.0, 0.0, 0.0, a);
+            out_motion.w = 0.0;
+            return;
+        }
         bool puff = (tex & 3u) == 0u;
         // Not in the eye's face: the cloud the camera drives through thins out
         // over the last few metres before it (it would wall the picture off)
@@ -598,6 +841,7 @@ void main() {
 #else
             float shade = sun_shadow(n);
 #endif
+            shade = mix(shade, 0.8, 0.72 * atm.storm.y);   // (RAIN: hardly a shadow under the clouds)
             s *= shade;
             if (car_pixel) car_sun = shade;
         }
@@ -720,16 +964,31 @@ void main() {
             vec2 g = uv * vec2(9.0, 5.0);
             float blotch = atm_noise(vec3(g, 0.0)) * 0.6 + atm_noise(vec3(g * 3.1, 1.7)) * 0.3 + atm_noise(vec3(g * 9.0, 3.3)) * 0.1;
             grime = smoothstep(0.30, 0.62, blotch + 0.25 * (1.0 - clamp(uv.y, 0.0, 1.0)));
+            grime *= 1.0 - 0.85 * atm.rain.y;   // (RAIN: washed off)
             clean = mix(1.0, 0.15, grime);
+        }
+        // RAIN: ENHANCED: a film of water over the whole car, drops and rivulets on it
+        float car_water = 0.0, car_crown = 0.0;
+        vec3 smooth_nn = nn;
+        if (atm.rain.y > 0.01) {
+            nn = wet_car_normal(nn, max(length(dpx), length(dpy)), car_water, car_crown);
+            ndv = clamp(dot(nn, eye), 0.0, 1.0);
+            clean = mix(clean, 1.0, 0.8 * atm.rain.y);
         }
         float f0 = glass ? 0.12 : 0.06;
         float fres = (f0 + (0.55 - f0) * pow(1.0 - ndv, 5.0)) * clean;
+        if (atm.rain.y > 0.01) {
+            fres = max(fres, (0.10 + 0.75 * pow(1.0 - ndv, 4.0)) * atm.rain.y * (1.0 - grime));
+            fres = mix(fres, max(fres, 0.42), car_water);
+            c.rgb *= 1.0 - 0.14 * atm.rain.y;   // wet: deeper
+        }
         vec3 r = reflect(-eye, nn);
         float up = dot(r, world_up);
         // Rough: a soft horizon and sky (the glass sharper)
         float soft_h = glass ? 0.04 : 0.18;
         vec3 sky = mix(vec3(0.90, 0.92, 0.95), vec3(0.40, 0.56, 0.85), smoothstep(0.0, 0.6, up));
-        vec3 env = mix(vec3(0.42, 0.37, 0.30), sky, smoothstep(-soft_h, soft_h, up));   // below: the sunlit dirt road
+        sky = mix(sky, vec3(0.42, 0.46, 0.51) + STORM_FLASH * atm.rain.z, atm.storm.y);   // (RAIN: under the clouds)
+        vec3 env = mix(mix(vec3(0.42, 0.37, 0.30), vec3(0.22, 0.22, 0.23), atm.rain.y), sky, smoothstep(-soft_h, soft_h, up));   // below: the sunlit dirt road
         // What the paint mirrors, as bright as it is (multiplied by the
         // car's own light, sun plus an ambient of 1, it laid a white veil over it)
         vec3 refl = env * 0.85;
@@ -750,7 +1009,23 @@ void main() {
             }
         }
 #endif
+        bool traced = false;
+#ifdef RAY_TRACING
+        traced = atm.rt.x > 0.0 && atm.mirror.w > 0.5;
+#endif
+        if (atm.rain.y > 0.05 && atm.ssr.x > 0.5 && !traced) {
+            vec3 seen;
+            float trust;
+            if (screen_reflection(view_pos + nn * (0.04 + 0.002 * length(view_pos)), r, seen, trust))
+                refl = mix(refl, seen, trust * (glass ? 0.9 : 0.85));
+        }
         c.rgb = mix(c.rgb, refl, clamp(fres, 0.0, 1.0));
+        if (car_water > 0.0) {
+            // A drop is a lens: dark towards the sky's side, bright at the other, and a glint on top
+            c.rgb *= 1.0 + 0.55 * car_water * clamp(dot(smooth_nn - nn, world_up) * 1.6, -0.7, 1.0);
+            c.rgb += (vec3(0.62, 0.68, 0.74) + STORM_FLASH * atm.rain.z) * pow(max(dot(nn, normalize(world_up + 0.6 * eye)), 0.0), 40.0) * 0.55 * car_water;
+        }
+        c.rgb += vec3(0.50, 0.54, 0.58) * car_crown * 0.7;
         if (glass)   // the dust itself: a dull, light brown film, lit like the car
             c.rgb = mix(c.rgb, vec3(0.55, 0.48, 0.38) * (ambient + 0.6 * max(vp.sun.w, 0.0)), 0.6 * grime);
         if (length(vp.sun.xyz) > 0.01) {
@@ -759,6 +1034,19 @@ void main() {
             // (in the shade the glass's goes; some of the paint's broad sheen stays, car_shadow.z)
             float sheen_sun = glass ? car_sun : mix(atm.car_shadow.z, 1.0, car_sun);
             c.rgb += vec3(1.0, 0.97, 0.9) * glint * (glass ? 2.0 : 0.35) * clean * vp.sun.w * sheen_sun;
+        }
+    }
+    // RAIN: ENHANCED: the world wet, its self-lit trees and people under the
+    // clouds too (the rest has less sun already, r3d_rain.cpp)
+    bool storm = (atm.storm.x > 0.0 || atm.rain.y > 0.0) && (flags & WORLD) != 0u && vp.fog_color.w >= 0.0;
+    bool storm_dome = storm && length(view_pos) > 1.5 * atm.range.y;
+    if (storm && !storm_dome) {
+        if ((flags & LUMINOUS) != 0u) {
+            c.rgb *= 1.0 - 0.34 * atm.storm.y + 0.8 * atm.rain.z;
+        } else if ((flags & (CAR | ACTOR | TEX_ALPHA | TEXTURED)) == TEXTURED) {
+            vec3 face = normalize(cross(dpx, dpy));
+            if (dot(face, view_pos) > 0.0) face = -face;
+            c.rgb = wet_surface(c.rgb, face, t.rgb);
         }
     }
     // The original clips the light at white; with HDR lighting the highlights
@@ -773,6 +1061,19 @@ void main() {
     // Optional distance haze
     if ((flags & WORLD) != 0u && atm.haze.a > 0.0)
         c.rgb = distance_haze(c.rgb, view_pos, fog);
+    float bolt_halo = 0.0;
+    if (storm) {
+        vec3 d = vec3(dot(atm.axes[0].xyz, view_pos), dot(atm.axes[1].xyz, view_pos), dot(atm.axes[2].xyz, view_pos));
+        float dist = length(d);
+        if (storm_dome) {
+            d /= dist;
+            float there;
+            vec3 clouds = storm_sky(d, there);
+            c.rgb = mix(c.rgb, clouds, 0.92 * there) + STORM_FLASH * storm_bolt(d, bolt_halo);
+        } else {   // the farther, the more rain in between
+            c.rgb = mix(c.rgb, STORM_GREY + STORM_FLASH * 0.3 * atm.rain.z, (0.22 * atm.storm.y + 0.58 * atm.rain.x) * (1.0 - exp(-dist / 260.0)));
+        }
+    }
     // Opaque pass: the colour written is always solid, since a filtered alpha
     // would let the 2D background show through. With MSAA, alpha-tested edges
     // become partial sample coverage instead (smooth foliage outlines).
@@ -828,5 +1129,7 @@ void main() {
     // surfaces and highlights above white with HDR lighting)
     vec3 glow = glows ? c.rgb * smoothstep(0.6, 1.0, peak)
                       : (flags & WORLD) != 0u ? c.rgb * smoothstep(0.75, 1.6, peak) * 0.6 : vec3(0.0);
+    // The lightning glows, not the whole sky and the wet road it lights up
+    if (storm) glow = glow * (1.0 - clamp(1.5 * atm.rain.z, 0.0, 0.85)) + vec3(0.72, 0.84, 1.0) * bolt_halo;
     out_glow = vec4(glow, c.a);
 }

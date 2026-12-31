@@ -21,6 +21,7 @@ constexpr uint32_t START_STEP = 0x22436C;
 // The game structure
 constexpr uint32_t GAME = 0x22CF14;
 constexpr uint32_t G_MODE = GAME + 0x00;         // 0 championship, 2 practice
+constexpr uint32_t G_VIEW = GAME + 0x20;         // the view: 0xC9 the driver's, 0xCA from behind (VIEW CHANGE moves it)
 constexpr uint32_t G_ROUND = GAME + 0x34;        // the course of the race (course id + 6 in practice)
 constexpr uint32_t G_LAPS_TOTAL = GAME + 0x3C;   // laps of the race
 constexpr uint32_t G_CAR_STATUS = GAME + 0x6C;   // 1 from GO: racing

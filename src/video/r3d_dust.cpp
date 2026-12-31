@@ -1,4 +1,5 @@
 #include "r3d_dust.h"
+#include "r3d_rain.h"
 
 #include <algorithm>
 #include <atomic>
@@ -191,6 +192,8 @@ uint64_t g_fan_frame[64] = {};   // the last frame each viewport had a fan (its 
 
 void emit_puff(const Ribbon& r, V3 at, V3 wheel_vel, float speed, float back, float lod, Rng& rng) {
     if (g_parts.size() >= MAX_PUFFS + MAX_CLODS) return;
+    const float dry = r.wet ? 1.0f : 1.0f - r3d_sr2_wetness();   // (RAIN: a wet road raises no dust; its water is r3d_rain.cpp's)
+    if (dry < 0.05f) return;
     size_t puffs = 0;
     for (const Particle& p : g_parts) puffs += p.kind == PUFF;
     if (puffs >= MAX_PUFFS) return;
@@ -241,6 +244,7 @@ void emit_puff(const Ribbon& r, V3 at, V3 wheel_vel, float speed, float back, fl
         p.v.y *= 1.4f;
         p.life *= 0.85f;
     }
+    p.alpha *= dry;
     p.color = rgba(c);
     if (r.wet) {
         // Spray: a pale mist thrown wide and high that falls back and is gone in a

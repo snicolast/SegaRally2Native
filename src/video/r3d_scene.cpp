@@ -3,6 +3,7 @@
 #include <chrono>
 
 #include "r3d_dust.h"
+#include "r3d_rain.h"
 #include "r3d_screen.h"
 
 #include <algorithm>
@@ -274,6 +275,7 @@ void R3DSceneBuilder::build_back(R3DScene& out, Part& part) {
     auto t4c = clock::now();
     if (!no_sync) sync_car_layers(out);
     r3d_sr2_dust(out, link_instances_, part.texture_ram);   // adds vertices: after the pairing
+    r3d_sr2_rain(out, link_instances_);   // last: over the dust, and the light of all of it
     auto t5 = clock::now();
     for (int k = 0; k < 4; k++) stage_ms_[k] = part.ms[k];
     stage_ms_[4] = ms(t4, t4b), stage_ms_[5] = ms(t4b, t4c), stage_ms_[6] = ms(t4c, t5);

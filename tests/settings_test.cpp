@@ -48,6 +48,7 @@ static FrontendSettings changed() {
     s.soft = false, s.hdr = false, s.reflections = false, s.gi = 0, s.dust = false, s.object_distance = 150;
     s.sharpen = false, s.hd_hud = false, s.hd_liveries = false;
     s.speed_blur = 3;
+    s.rain = false;
     s.heat_shimmer = true;
     s.difficulty = 3, s.game_mode = 1, s.default_view = 1, s.speed_kmh = 0;
     s.aspect = 2, s.hud_43 = true, s.free_play = false, s.experience = 1;
@@ -73,6 +74,7 @@ int main() {
         CHECK(b.display_mode == 2 && b.res_w == 2560 && b.res_h == 1440 && b.max_fps == 144 && b.vsync == 2);
         CHECK(b.aa == 4 && b.dlss_model == 2 && b.bloom == 3 && b.ray_tracing == 1 && b.object_distance == 150);
         CHECK(b.speed_blur == 3);
+        CHECK(!b.rain && a.text().find("\nrain = original\n") != std::string::npos);
         CHECK(b.heat_shimmer);
         CHECK(b.difficulty == 3 && b.aspect == 2 && b.hud_43 && b.gamma == 130 && b.telemetry_port == 5555);
         CHECK(b.button_prompts == 2 && b.sync_monitor);
