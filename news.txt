@@ -11,6 +11,9 @@
 #   # ...          a comment, never shown
 # Newest entry at the top. Keep each one short: about ten lines fit.
 
+[69] 1 January 2027
+- Wheels: in FFB MODE ENHANCED PLUS, the wheel now judders when the car slides on tarmac (PLUS: SLIDE JUDDER in OPTIONS > WHEEL).
+
 [68] 29 December 2026
 - New: HEAT SHIMMER in OPTIONS > GRAPHICS (OFF by default). The far ground of the desert course wavers in the heat.
 
