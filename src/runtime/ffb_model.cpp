@@ -424,9 +424,34 @@ FfbOut FfbModel::step(const FfbCar& car, const FfbTuning& t) {
     if (rattle_ < 0.01f) rattle_ = 0;
     if (scrape_ < 0.01f) scrape_ = 0;
 
+    // ENHANCED PLUS: the tyres sliding on tarmac judder (as the Sega Rally 1 FFB mod's, there a 35 Hz square
+    // wave: here the force goes once a frame, so every other frame, 30 Hz): from a 5 degree slide, full from 16,
+    // fading out as the car turns backwards; the wheels on asphalt or concrete only, growing with speed; none in
+    // the air. It goes on through hits (cut while a wall's pull faded, it was gone for up to 1.7 s), and fades
+    // only from 90 degrees (rotating a hairpin at full lock it went)
+    if (t.plus) {
+        int tarmac = 0;
+        for (int w = 0; w < 4; w++) {
+            const int g = (car.ground >> (4 * w)) & 15;
+            tarmac += g == 0 || g == 1 || g == 8 || g == 9;
+        }
+        const float deg = std::fabs(parts.beta) * 180.0f / PI;
+        const float spinning = 1.0f - smooth(1.6f, 2.4f, std::fabs(parts.beta));
+        const float target = car.in_air ? 0.0f
+            : 0.5f * t.plus_slide * std::clamp((deg - 5.0f) / 11.0f, 0.0f, 1.0f) * spinning * (0.5f + 0.5f * pace) * (tarmac / 4.0f) * load_;
+        slide_ += 0.15f * (target - slide_);
+        if (slide_ < 0.002f && target == 0.0f) slide_ = 0;
+        parts.slide = slide_ * (frames_ & 1 ? 1.0f : -1.0f);
+        // (room left for it: a wall's pull past full force clipped both halves to 1, and it went in the hit;
+        // the pull still reaches full force every other frame)
+        force = std::clamp(force, slide_ - 1.0f, 1.0f - slide_) + parts.slide;
+    } else {
+        slide_ = 0;   // (PLUS switched off in a slide: its rumble must not stay)
+    }
+
     out.force = std::clamp(force, -1.0f, 1.0f);
     out.load = load_;
-    out.shake = std::clamp(std::max({hit, rattle_, scrape_, thump_, texture * pace * t.road, 0.5f * lock, 0.3f * spin}), 0.0f, 1.0f);
+    out.shake = std::clamp(std::max({hit, rattle_, scrape_, thump_, texture * pace * t.road, 0.5f * lock, 0.3f * spin, slide_}), 0.0f, 1.0f);
     return out;
 }
 
@@ -663,7 +688,7 @@ bool ffb_model_frame(const FfbTuning& t, FfbOut& out, unsigned long long frame_n
                frame_no, p.speed, c.gas, c.brake, c.steer, p.beta, p.yaw_rate, p.lat_g, p.alpha_front, p.sat, p.corner, p.centre, p.surface, p.drag,
                p.bump, p.wheels, p.impact, p.dv6, p.slow, p.hit, p.lock, p.spin, c.ground, c.in_air ? " AIR" : "", out.force, out.shake);
         if (t.plus)
-            printf("[ffb+] %llu plus: camber %+.2f kick %+.2f front load %.2f land %+.2f\n", frame_no, p.camber, p.kick, p.front_load, p.land);
+            printf("[ffb+] %llu plus: camber %+.2f kick %+.2f front load %.2f land %+.2f slide %+.3f\n", frame_no, p.camber, p.kick, p.front_load, p.land, p.slide);
     }
     return true;
 }

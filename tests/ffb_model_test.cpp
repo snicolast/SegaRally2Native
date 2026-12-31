@@ -273,6 +273,26 @@ int main() {
         CHECK(d.m.parts.lock > 0.9f);
         CHECK(std::fabs(sum / 30) < std::fabs(grip));
     }
+    {   // ENHANCED PLUS: a slide on tarmac judders, left and right in turn; not on gravel, not with grip,
+        // not in ENHANCED, and it stops when PLUS is switched off in the slide
+        auto judder = [](bool plus, uint32_t ground, float beta, Drive& d) {
+            d.t.plus = plus;
+            d.c.ground = ground;
+            d.run(25.0f, beta, 0.3f, 0.0f, 60);
+            return d.m.parts.slide;
+        };
+        Drive a, b, c, e;
+        const float tarmac = judder(true, 0x0000, -0.35f, a), gravel = judder(true, 0x2222, -0.35f, b);
+        const float grip = judder(true, 0x0000, 0.0f, c), enhanced = judder(false, 0x0000, -0.35f, e);
+        a.run(25.0f, -0.35f, 0.3f, 0.0f, 1);
+        const float next = a.m.parts.slide;
+        printf("tarmac slide judder: %.3f then %.3f, gravel %.3f, grip %.3f, ENHANCED %.3f\n", tarmac, next, gravel, grip, enhanced);
+        CHECK(std::fabs(tarmac) > 0.05f && tarmac * next < 0.0f);
+        CHECK(gravel == 0.0f && grip == 0.0f && enhanced == 0.0f);
+        a.t.plus = e.t.plus = false;
+        const float off = a.m.step(a.c, a.t).shake, never = e.m.step(e.c, e.t).shake;
+        CHECK(a.m.parts.slide == 0.0f && std::fabs(off - never) < 0.02f);
+    }
     if (g_failed) printf("%d FAILED\n", g_failed);
     else printf("ffb_model: all passed\n");
     return g_failed ? 1 : 0;

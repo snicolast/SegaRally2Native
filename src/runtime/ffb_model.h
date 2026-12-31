@@ -36,8 +36,9 @@ struct FfbTuning {
     // ENHANCED PLUS: ENHANCED and its per-wheel parts (the side slope's pull, the front's load,
     // a bump under one front wheel), from the suspension and the ground under each wheel
     bool plus = false;
-    // ENHANCED PLUS's strengths, 0..1 (0.5: as written below): the side slope, the front's load, the kicks
-    float plus_slope = 0.5f, plus_load = 0.5f, plus_kicks = 0.5f;
+    // ENHANCED PLUS's strengths, 0..1 (0.5: as written below): the side slope, the front's load, the kicks,
+    // the tarmac slide's judder
+    float plus_slope = 0.5f, plus_load = 0.5f, plus_kicks = 0.5f, plus_slide = 0.5f;
 };
 
 // One game frame of the player's car, as the game's RAM has it
@@ -82,7 +83,7 @@ public:
         float speed = 0, beta = 0, yaw_rate = 0, alpha_front = 0, lat_g = 0;
         float sat = 0, corner = 0, centre = 0, surface = 0, drag = 0, bump = 0, wheels = 0, impact = 0;
         float lock = 0, spin = 0, dv6 = 0, slow = 0, hit = 0, wall = 0;
-        float camber = 0, front_load = 1, kick = 0, land = 0;   // (ENHANCED PLUS)
+        float camber = 0, front_load = 1, kick = 0, land = 0, slide = 0;   // (ENHANCED PLUS)
     } parts;
 
 private:
@@ -110,6 +111,7 @@ private:
     bool plus_have_ = false;
     float camber_ = 0, susp_avg_ = 0, susp_[4] = {};
     float nose_ = 0;   // a landing: how much the front wheels came down ahead of the rear ones
+    float slide_ = 0;  // the tarmac slide's judder, its strength (smoothed)
 };
 
 // The model run on the game's RAM, once a game frame (runtime.cpp ffb_frame);
