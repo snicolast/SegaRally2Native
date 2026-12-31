@@ -73,7 +73,7 @@ struct Config {
     // the default until ENHANCED has been tried on more wheels)
     bool ffb_enhanced = false;
     bool ffb_plus = false;      // ENHANCED PLUS: ENHANCED and its per-wheel parts (ffb_model.cpp, "PLUS")
-    float ffb_plus_slope = 0.5f, ffb_plus_load = 0.5f, ffb_plus_kicks = 0.5f;   // its strengths
+    float ffb_plus_slope = 0.5f, ffb_plus_load = 0.5f, ffb_plus_kicks = 0.5f, ffb_plus_slide = 0.5f;   // its strengths
     float ffb_sat = 0.7f;       // SELF ALIGNING
     float ffb_road = 0.5f;      // ROAD FEEL
     float ffb_impacts = 0.7f;   // IMPACTS
@@ -174,13 +174,14 @@ void write_ini(const Config& c) {
             "; surfaces under each wheel, bumps, impacts); 0: the arcade drive board's own.\n"
             "; The spring is then a low speed centring, and ffb_damper the wheel's damper\n"
             "; ffb_plus = 1 (with ffb_enhanced = 1): ENHANCED PLUS, ENHANCED and its per-wheel\n"
-            "; parts (a side slope's pull, the steering's load over dips and crests, bumps under one wheel),\n"
-            "; with their strengths ffb_plus_slope, ffb_plus_load and ffb_plus_kicks\n"
-            "ffb_enhanced = %d\nffb_plus = %d\nffb_plus_slope = %.2f\nffb_plus_load = %.2f\nffb_plus_kicks = %.2f\nffb_sat = %.2f\nffb_road = %.2f\nffb_impacts = %.2f\nffb_damper = %.2f\n"
+            "; parts (a side slope's pull, the steering's load over dips and crests, bumps under one wheel,\n"
+            "; the tyres juddering in a slide on tarmac), with their strengths ffb_plus_slope, ffb_plus_load,\n"
+            "; ffb_plus_kicks and ffb_plus_slide\n"
+            "ffb_enhanced = %d\nffb_plus = %d\nffb_plus_slope = %.2f\nffb_plus_load = %.2f\nffb_plus_kicks = %.2f\nffb_plus_slide = %.2f\nffb_sat = %.2f\nffb_road = %.2f\nffb_impacts = %.2f\nffb_damper = %.2f\n"
             "; frames (1/60 s) a hit from another car waits, so it falls when the picture shows it\n"
             "ffb_contact_delay = %d\n"
             "\n; OPTIONS > WHEEL > WHEEL SETUP was finished once\nsetup_done = %d\n",
-            c.ffb_strength, c.ffb_spring, c.ffb_invert, c.ffb_enhanced, c.ffb_plus, c.ffb_plus_slope, c.ffb_plus_load, c.ffb_plus_kicks, c.ffb_sat, c.ffb_road, c.ffb_impacts,
+            c.ffb_strength, c.ffb_spring, c.ffb_invert, c.ffb_enhanced, c.ffb_plus, c.ffb_plus_slope, c.ffb_plus_load, c.ffb_plus_kicks, c.ffb_plus_slide, c.ffb_sat, c.ffb_road, c.ffb_impacts,
             c.ffb_damper, c.ffb_contact_delay, c.setup_done);
     fclose(f);
 }
@@ -243,6 +244,7 @@ Config read_ini(bool create = true) {
         else if (k == "ffb_plus_slope") c.ffb_plus_slope = std::clamp(v, 0.0f, 1.0f);
         else if (k == "ffb_plus_load") c.ffb_plus_load = std::clamp(v, 0.0f, 1.0f);
         else if (k == "ffb_plus_kicks") c.ffb_plus_kicks = std::clamp(v, 0.0f, 1.0f);
+        else if (k == "ffb_plus_slide") c.ffb_plus_slide = std::clamp(v, 0.0f, 1.0f);
         else if (k == "ffb_sat") c.ffb_sat = std::clamp(v, 0.0f, 1.0f);
         else if (k == "ffb_road") c.ffb_road = std::clamp(v, 0.0f, 1.0f);
         else if (k == "ffb_impacts") c.ffb_impacts = std::clamp(v, 0.0f, 1.0f);
@@ -294,12 +296,14 @@ std::atomic<float> g_ffb_sat{Config().ffb_sat}, g_ffb_road{Config().ffb_road}, g
     g_ffb_centre{Config().ffb_spring};
 std::atomic<int> g_ffb_delay{Config().ffb_contact_delay};
 std::atomic<bool> g_ffb_plus{Config().ffb_plus};
-std::atomic<float> g_ffb_pslope{Config().ffb_plus_slope}, g_ffb_pload{Config().ffb_plus_load}, g_ffb_pkicks{Config().ffb_plus_kicks};
+std::atomic<float> g_ffb_pslope{Config().ffb_plus_slope}, g_ffb_pload{Config().ffb_plus_load}, g_ffb_pkicks{Config().ffb_plus_kicks},
+    g_ffb_pslide{Config().ffb_plus_slide};
 
 void publish_ffb(const Config& c) {
     g_ffb_sat = c.ffb_sat, g_ffb_road = c.ffb_road, g_ffb_impacts = c.ffb_impacts;
     g_ffb_centre = c.ffb_spring, g_ffb_delay = c.ffb_contact_delay;
-    g_ffb_plus = c.ffb_plus, g_ffb_pslope = c.ffb_plus_slope, g_ffb_pload = c.ffb_plus_load, g_ffb_pkicks = c.ffb_plus_kicks;
+    g_ffb_plus = c.ffb_plus, g_ffb_pslope = c.ffb_plus_slope, g_ffb_pload = c.ffb_plus_load, g_ffb_pkicks = c.ffb_plus_kicks,
+    g_ffb_pslide = c.ffb_plus_slide;
     g_ffb_on = c.ffb_enhanced;
 }
 std::atomic<float> g_damper_load{1};   // (runtime.cpp ffb_frame: the front wheels' load, ENHANCED)   // from the game thread (runtime.cpp ffb_frame)
@@ -858,7 +862,7 @@ namespace {
 // The settings after the controls (Row::ctl below 0)
 enum { SET_GAIN = -1, SET_SPRING = -2, SET_INVERT = -3, SET_ROTATION = -4, SET_DEAD = -5, SET_SETUP = -6,
        SET_MODE = -7, SET_SAT = -8, SET_ROAD = -9, SET_IMPACTS = -10, SET_DAMPER = -11,
-       SET_PSLOPE = -12, SET_PLOAD = -13, SET_PKICKS = -14 };
+       SET_PSLOPE = -12, SET_PLOAD = -13, SET_PKICKS = -14, SET_PSLIDE = -15 };
 struct Row {
     const char* group;
     const char* label;
@@ -877,7 +881,8 @@ const Row ROWS[] = {{SETUP, "WHEEL SETUP", SET_SETUP},
                     {FFB, "FFB MODE", SET_MODE},         {FFB, "GAIN", SET_GAIN},
                     {FFB, "SELF ALIGNING", SET_SAT},     {FFB, "ROAD FEEL", SET_ROAD},     {FFB, "IMPACTS", SET_IMPACTS},
                     {FFB, "DAMPER", SET_DAMPER},         {FFB, "PLUS: SIDE SLOPE", SET_PSLOPE}, {FFB, "PLUS: LOAD", SET_PLOAD},
-                    {FFB, "PLUS: KICKS", SET_PKICKS},    {FFB, "CENTRING SPRING", SET_SPRING}, {FFB, "INVERT FORCES", SET_INVERT},
+                    {FFB, "PLUS: KICKS", SET_PKICKS},    {FFB, "PLUS: SLIDE JUDDER", SET_PSLIDE},
+                    {FFB, "CENTRING SPRING", SET_SPRING}, {FFB, "INVERT FORCES", SET_INVERT},
                     {ADVANCED, "WHEEL ROTATION", SET_ROTATION}, {ADVANCED, "STEERING DEAD ZONE", SET_DEAD},
                     {MENU, "MENU UP", MENU_UP},          {MENU, "MENU DOWN", MENU_DOWN},   {MENU, "MENU LEFT", MENU_LEFT},
                     {MENU, "MENU RIGHT", MENU_RIGHT},    {MENU, "MENU ACCEPT", MENU_ACCEPT}, {MENU, "MENU BACK", MENU_BACK}};
@@ -1444,14 +1449,15 @@ std::vector<WheelRow> wheel_rows() {
                                            "bumps, and the wheels locking or spinning. ENHANCED only"
                        : k == SET_IMPACTS ? "Walls, other cars, rocks and landings: a kick to the side the car is hit from. ENHANCED only"
                                           : "Steadies the wheel against quick turns (the wheel's own damper effect). ENHANCED only";
-        } else if (k == SET_PSLOPE || k == SET_PLOAD || k == SET_PKICKS) {
+        } else if (k == SET_PSLOPE || k == SET_PLOAD || k == SET_PKICKS || k == SET_PSLIDE) {
             const bool plus = c.ffb_enhanced && c.ffb_plus;
-            float v = k == SET_PSLOPE ? c.ffb_plus_slope : k == SET_PLOAD ? c.ffb_plus_load : c.ffb_plus_kicks;
+            float v = k == SET_PSLOPE ? c.ffb_plus_slope : k == SET_PLOAD ? c.ffb_plus_load : k == SET_PKICKS ? c.ffb_plus_kicks : c.ffb_plus_slide;
             row.value = !plus ? "PLUS ONLY" : v > 0 ? std::to_string(int(std::lround(v * 100))) + "%" : "OFF";
             row.fill = plus ? v : -1.0f;
             row.hint = k == SET_PSLOPE  ? "On a side slope, the wheel drifts to the low side. ENHANCED PLUS only"
                        : k == SET_PLOAD ? "The steering heavier into a dip, lighter over a crest. ENHANCED PLUS only"
-                                        : "A bump under one front wheel kicks the wheel to its side. ENHANCED PLUS only";
+                       : k == SET_PKICKS ? "A bump under one front wheel kicks the wheel to its side. ENHANCED PLUS only"
+                                         : "Sliding on tarmac, the tyres judder. ENHANCED PLUS only";
         } else if (k == SET_SPRING) {
             row.value = c.ffb_spring > 0 ? std::to_string(int(std::lround(c.ffb_spring * 100))) + "%" : "OFF";
             row.fill = c.ffb_spring;
@@ -1535,6 +1541,7 @@ void wheel_row_input(int r, int dir) {
         if (k == SET_PSLOPE) step(c.ffb_plus_slope, 20, 0, 20);
         if (k == SET_PLOAD) step(c.ffb_plus_load, 20, 0, 20);
         if (k == SET_PKICKS) step(c.ffb_plus_kicks, 20, 0, 20);
+        if (k == SET_PSLIDE) step(c.ffb_plus_slide, 20, 0, 20);
         if (k == SET_DEAD) step(c.steer_dead, 100, 0, MAX_DEAD);   // 0..20 % in steps of 1
         if (k == SET_ROTATION) {   // 270..1080 degrees in steps of 90, the arcade's 270 as 1.0
             int deg = int(std::lround(270.0f / c.steer_range / 90.0f)) * 90;
@@ -1770,7 +1777,7 @@ FfbTuning wheel_ffb_tuning() {
     t.centre = g_ffb_centre.load();
     t.contact_delay = g_ffb_delay.load();
     t.plus = g_ffb_plus.load();
-    t.plus_slope = g_ffb_pslope.load(), t.plus_load = g_ffb_pload.load(), t.plus_kicks = g_ffb_pkicks.load();
+    t.plus_slope = g_ffb_pslope.load(), t.plus_load = g_ffb_pload.load(), t.plus_kicks = g_ffb_pkicks.load(), t.plus_slide = g_ffb_pslide.load();
     return t;
 }
 
